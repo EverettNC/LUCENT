@@ -1,0 +1,39 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Lucent",
+      "hasCanvas": true,
+      "bodyTextLen": 994,
+      "bodyTextHash": "c02d58e2136428be865f6f4531562e12ec732ea42f6faca248802ddca0d16a04",
+      "bodyTextPrefix": "Lucent SYNTHETIC CORNEA In open F +42.17 D K1 43.27 f 23.7 mm Si",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Lucent",
+      "hasCanvas": true,
+      "bodyTextLen": 689,
+      "bodyTextHash": "646904a5bdaaf0ac602a4a913e13603968c5f1e43255fd880b7ce91674cc012f",
+      "bodyTextPrefix": "Lucent F +42.17 D T 95% SILICON RETINA Optional — photo of what ",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [
+    "BRAND WARNING: this looks like a game/canvas app but src/lib/og/site.json is missing \"type\": \"x:game\". X uses og:type=x:game to present the unfurl as a game card — set it in /workspace/src/lib/og/site.json per /workspace/.grok/skills/og/SKILL.md. Do not invent x:type or overload twitter:card as the game signal.",
+    "BRAND WARNING: this looks like a game/canvas app but /workspace/public/x-banner.jpg is missing. Games need a 50:11 X feed card (1200×264 JPEG) at public/x-banner.jpg — open /workspace/.grok/skills/og/SKILL.md and finish the brand-asset pass."
+  ],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}

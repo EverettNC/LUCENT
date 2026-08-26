@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Lucent",
+      "hasCanvas": false,
+      "bodyTextLen": 313,
+      "bodyTextHash": "91dff996028f425a62d2a2782b5082b8a632e40aa48fd9bf01e845d6d7c65d7c",
+      "bodyTextPrefix": "Lucent SYNTHETIC CORNEA LUCENT · SYNTHETIC CORNEA Give silicon y",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/sight-gate.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Lucent",
+      "hasCanvas": false,
+      "bodyTextLen": 296,
+      "bodyTextHash": "0e24fbdc3b6b11a6de0badde078bdf88f84eaac693a6119a5260610cb438bd5b",
+      "bodyTextPrefix": "Lucent LUCENT · SYNTHETIC CORNEA Give silicon your sight Point t",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/sight-gate-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/sight-gate.json"
+}
