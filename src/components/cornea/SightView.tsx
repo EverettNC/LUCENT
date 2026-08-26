@@ -4,6 +4,7 @@ import { makeFallbackWorld } from "@/lib/cornea/textures";
 import {
   attachClipboardData,
   attachDroppedFiles,
+  focusSeeWindow,
   flipCamera,
   isEmbeddedFrame,
   liveSourceReady,
@@ -403,19 +404,20 @@ export function SightView() {
     };
   }, []);
 
-  const liveLabel =
-    live.status === "live"
-      ? live.kind === "screen"
-        ? "YOUR SCREEN THROUGH CORNEA"
-        : live.kind === "file"
-          ? "YOUR PHOTO THROUGH CORNEA"
-          : "YOUR SIGHT THROUGH CORNEA"
+  const liveLabel = liveSrc
+    ? live.kind === "screen"
+      ? "YOUR SCREEN THROUGH CORNEA"
+      : live.kind === "file"
+        ? "YOUR PHOTO THROUGH CORNEA"
+        : "YOUR SIGHT THROUGH CORNEA"
+    : live.eyeOpen
+      ? "SIGHT IS IN THE EYE WINDOW"
       : "SILICON RETINA";
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-bg">
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-      {live.status !== "live" ? (
+      {live.status !== "live" && !live.eyeOpen ? (
         <div
           className="absolute inset-0 z-[5]"
           onDragOver={(e) => {
@@ -430,6 +432,8 @@ export function SightView() {
           }}
           onClick={() => void startDeviceCamera()}
         />
+      ) : live.eyeOpen && !liveSrc ? (
+        <div className="absolute inset-0 z-[5]" onClick={() => focusSeeWindow()} />
       ) : null}
       {hover ? (
         <div className="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center bg-bg/50">
@@ -452,7 +456,7 @@ export function SightView() {
       )}
       {!compare ? <IncomingPip /> : null}
       <LightAsk />
-      {live.status === "live" ? (
+      {live.status === "live" || live.eyeOpen ? (
         <div className="absolute right-3 bottom-3 z-10 flex gap-2">
           {live.kind === "camera" ? (
             <button

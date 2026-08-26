@@ -1,4 +1,4 @@
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
@@ -49,6 +49,10 @@ function WorldField() {
   const live = useLiveFeed();
   const src = WORLDS.find((w) => w.id === worldId)?.src ?? WORLDS[0].src;
   const [tex, setTex] = useState<THREE.Texture | null>(null);
+
+  useFrame(() => {
+    if (tex) tex.needsUpdate = true;
+  });
 
   useEffect(() => {
     const source = liveSourceReady(live);

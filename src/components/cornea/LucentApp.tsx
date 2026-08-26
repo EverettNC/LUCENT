@@ -15,14 +15,16 @@ function Readout() {
   const siliconMm = useCornea((s) => s.siliconMm);
   const focused = Math.abs(optics.defocusD) < 0.5;
   const live = useLiveFeed();
-  const source =
-    live.status === "live"
-      ? live.kind === "camera"
-        ? "your camera"
-        : live.kind === "screen"
-          ? "this screen"
-          : "your photo"
-      : "open";
+  const hasPixels = Boolean(live.status === "live" && (live.video || live.still));
+  const source = hasPixels
+    ? live.kind === "camera"
+      ? "your camera"
+      : live.kind === "screen"
+        ? "this screen"
+        : "your photo"
+    : live.eyeOpen
+      ? "the eye window"
+      : "sample room";
   return (
     <dl className="flex flex-wrap justify-end gap-x-5 gap-y-1 font-mono text-xs tabular text-muted">
       <div className="hidden sm:block">

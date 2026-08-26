@@ -5,7 +5,7 @@ import { a as Image$1, i as Layers, n as SquareSplitHorizontal, o as Camera, r a
 import { n as clsx, t as cva } from "../_libs/class-variance-authority+clsx.mjs";
 import { t as twMerge } from "../_libs/tailwind-merge.mjs";
 import { i as SliderTrack, n as SliderRange, r as SliderThumb, t as Slider$1 } from "../_libs/@radix-ui/react-slider+[...].mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/routes-C6GTwlSG.js
+//#region node_modules/.nitro/vite/services/ssr/assets/routes-CI_IKDqB.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 var __defProp = Object.defineProperty;
@@ -334,6 +334,221 @@ function useCorneaParams() {
 function useOptics() {
 	return evaluateOptics(useCorneaParams());
 }
+/** Top-level eye: camera + cornea. Injected into about:blank so it never hits a second host. */
+function eyePageHtml() {
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Lucent — live sight</title>
+<style>
+  html,body{margin:0;height:100%;background:#09090b;color:#ececec;font:15px/1.4 "IBM Plex Sans","Segoe UI",system-ui,sans-serif;overflow:hidden}
+  body{display:flex;flex-direction:column}
+  #stage{position:relative;flex:1;min-height:0;background:#09090b}
+  #retina,#eye{position:absolute;inset:0;width:100%;height:100%}
+  #eye{opacity:0;pointer-events:none}
+  #retina{object-fit:contain}
+  .label{position:absolute;top:14px;left:16px;margin:0;font:11px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:rgba(236,236,236,.72)}
+  .bar{display:flex;align-items:center;gap:12px;padding:12px 16px;background:#09090b}
+  .bar p{margin:0;flex:1;font-size:12px;color:#8b9196}
+  button{height:40px;padding:0 14px;border:0;border-radius:8px;background:#c5d0d4;color:#09090b;font:500 13px/1 "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
+  button.ghost{background:transparent;color:#ececec;box-shadow:inset 0 0 0 1px #2a2d33}
+  button[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="eye" autoplay muted playsinline></video>
+  <canvas id="retina"></canvas>
+  <p class="label">YOUR SIGHT THROUGH CORNEA</p>
+</div>
+<div class="bar">
+  <p id="status">Opening the eye…</p>
+  <button id="flip" type="button" hidden>Flip</button>
+  <button id="go" type="button" hidden>Allow camera</button>
+</div>
+<script>
+(function () {
+  var video = document.getElementById("eye");
+  var canvas = document.getElementById("retina");
+  var status = document.getElementById("status");
+  var go = document.getElementById("go");
+  var flip = document.getElementById("flip");
+  var facing = "environment";
+  var stream = null;
+  var live = false;
+  var q = -0.26;
+
+  function tell(type, extra) {
+    if (!window.opener || window.opener.closed) return;
+    window.opener.postMessage(Object.assign({ channel: "lucent-see", type: type }, extra || {}), "*");
+  }
+
+  var gl = canvas.getContext("webgl", { premultipliedAlpha: false, alpha: false, antialias: false });
+  var prog = null, uTex = null, uRes = null, uQ = null, tex = null, buf = null;
+  if (gl) {
+    function sh(type, src) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    }
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 a;varying vec2 v;void main(){v=a*0.5+0.5;gl_Position=vec4(a,0.0,1.0);}"));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, [
+      "precision highp float;",
+      "uniform sampler2D u;",
+      "uniform vec2 r;",
+      "uniform float q;",
+      "varying vec2 v;",
+      "void main(){",
+      "vec2 p=v*2.0-1.0;p.x*=r.x/max(r.y,1.0);",
+      "float d=length(p);",
+      "vec2 m=p*(1.0+q*d*d*0.42);",
+      "vec2 uv=vec2(m.x/(r.x/max(r.y,1.0)),m.y)*0.5+0.5;",
+      "if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0){gl_FragColor=vec4(0.035,0.035,0.043,1.0);return;}",
+      "vec2 px=0.0018*(1.0+d);",
+      "vec3 c=texture2D(u,uv).rgb;",
+      "c.r=texture2D(u,uv+vec2(px.x,0.0)).r;",
+      "c.b=texture2D(u,uv-vec2(px.x,0.0)).b;",
+      "gl_FragColor=vec4(c,1.0);",
+      "}"
+    ].join("\\n")));
+    gl.bindAttribLocation(prog, 0, "a");
+    gl.linkProgram(prog);
+    uTex = gl.getUniformLocation(prog, "u");
+    uRes = gl.getUniformLocation(prog, "r");
+    uQ = gl.getUniformLocation(prog, "q");
+    buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+    tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  function size() {
+    var w = canvas.clientWidth || window.innerWidth;
+    var h = Math.max(2, (canvas.clientHeight || window.innerHeight) - 0);
+    var stage = document.getElementById("stage");
+    w = stage.clientWidth; h = stage.clientHeight;
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    var tw = Math.max(2, Math.floor(w * dpr)), th = Math.max(2, Math.floor(h * dpr));
+    if (canvas.width !== tw || canvas.height !== th) { canvas.width = tw; canvas.height = th; }
+    return { tw: tw, th: th };
+  }
+
+  function draw() {
+    var s = size();
+    if (gl && prog && video.readyState >= 2 && video.videoWidth) {
+      gl.viewport(0, 0, s.tw, s.th);
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video); } catch (e) {}
+      gl.uniform1i(uTex, 0);
+      gl.uniform2f(uRes, s.tw, s.th);
+      gl.uniform1f(uQ, q);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else {
+      var ctx = canvas.getContext("2d");
+      if (ctx && video.videoWidth) {
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(0, 0, s.tw, s.th);
+        ctx.drawImage(video, 0, 0, s.tw, s.th);
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  var jpegBusy = false;
+  function sendJpeg() {
+    if (!live || !window.opener || window.opener.closed || jpegBusy || video.videoWidth < 2) return;
+    jpegBusy = true;
+    var c = document.createElement("canvas");
+    var w = 640, h = Math.max(2, Math.round(640 * (video.videoHeight / video.videoWidth)));
+    c.width = w; c.height = h;
+    c.getContext("2d").drawImage(video, 0, 0, w, h);
+    c.toBlob(function (blob) {
+      if (!blob) { jpegBusy = false; return; }
+      blob.arrayBuffer().then(function (buf) {
+        jpegBusy = false;
+        if (!window.opener || window.opener.closed) return;
+        window.opener.postMessage({ channel: "lucent-see", type: "jpeg", buf: buf, w: w, h: h }, "*", [buf]);
+      }).catch(function () { jpegBusy = false; });
+    }, "image/jpeg", 0.55);
+  }
+
+  async function openEye() {
+    status.textContent = "Opening the eye…";
+    go.hidden = true;
+    try {
+      var next;
+      try {
+        next = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+      } catch (e1) {
+        next = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      }
+      if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = next;
+      video.srcObject = next;
+      await video.play().catch(function () {});
+      live = true;
+      flip.hidden = false;
+      status.textContent = "Live through the cornea. Keep this window open — this preview cannot hold a camera.";
+      tell("ready");
+      if (!window.__lucentPump) {
+        window.__lucentPump = true;
+        setInterval(function () {
+          sendJpeg();
+          if (video.videoWidth > 1) {
+            createImageBitmap(video).then(function (bmp) {
+              if (!window.opener || window.opener.closed) { bmp.close(); return; }
+              window.opener.postMessage({ channel: "lucent-see", type: "frame", bmp: bmp }, "*", [bmp]);
+            }).catch(function () {});
+          }
+        }, 80);
+      }
+    } catch (err) {
+      live = false;
+      status.textContent = "Allow the camera in this window. That is the only place silicon can see.";
+      go.hidden = false;
+      tell("denied");
+    }
+  }
+
+  go.addEventListener("click", function () { void openEye(); });
+  flip.addEventListener("click", function () {
+    facing = facing === "user" ? "environment" : "user";
+    void openEye();
+  });
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.opener) return;
+    if (!event.data || event.data.channel !== "lucent-see") return;
+    if (event.data.type === "flip") {
+      facing = event.data.facing === "user" ? "user" : "environment";
+      void openEye();
+    }
+    if (event.data.type === "optics" && typeof event.data.q === "number") q = event.data.q;
+  });
+  window.addEventListener("beforeunload", function () { tell("closed"); });
+  void openEye();
+})();
+<\/script>
+</body>
+</html>`;
+}
 function bag() {
 	const g = globalThis;
 	if (!g.__lucentSight) g.__lucentSight = {
@@ -347,9 +562,16 @@ function bag() {
 		facing: "environment",
 		listeners: /* @__PURE__ */ new Set(),
 		seeWin: null,
-		seeListening: false
+		seeListening: false,
+		pumpCanvas: null,
+		pumpRaf: 0,
+		eyeOpen: false
 	};
-	return g.__lucentSight;
+	const current = g.__lucentSight;
+	if (current.pumpCanvas === void 0) current.pumpCanvas = null;
+	if (current.pumpRaf === void 0) current.pumpRaf = 0;
+	if (current.eyeOpen === void 0) current.eyeOpen = false;
+	return current;
 }
 function emit() {
 	bag().listeners.forEach((fn) => fn());
@@ -375,15 +597,85 @@ function ensureVideo() {
 	}
 	return b.videoEl;
 }
+function stopPump() {
+	const b = bag();
+	if (b.pumpRaf) {
+		window.cancelAnimationFrame(b.pumpRaf);
+		b.pumpRaf = 0;
+	}
+}
+function ensurePumpCanvas() {
+	const b = bag();
+	if (!b.pumpCanvas) b.pumpCanvas = document.createElement("canvas");
+	return b.pumpCanvas;
+}
+function markLiveFromCanvas(canvas) {
+	const b = bag();
+	b.stillEl = canvas;
+	b.kind = "camera";
+	b.error = null;
+	if (b.status !== "live") {
+		b.status = "live";
+		emit();
+	}
+}
+function acceptRemoteFrame(bmp) {
+	const canvas = ensurePumpCanvas();
+	if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+		canvas.width = Math.max(2, bmp.width);
+		canvas.height = Math.max(2, bmp.height);
+	}
+	const ctx = canvas.getContext("2d", { alpha: false });
+	if (!ctx) {
+		bmp.close();
+		return;
+	}
+	ctx.drawImage(bmp, 0, 0);
+	bmp.close();
+	markLiveFromCanvas(canvas);
+}
+function startLocalVideoPump(win) {
+	let src = null;
+	try {
+		src = win.document.querySelector("video");
+	} catch {
+		return false;
+	}
+	if (!src) return false;
+	const canvas = ensurePumpCanvas();
+	const ctx = canvas.getContext("2d", { alpha: false });
+	if (!ctx) return false;
+	const b = bag();
+	if (b.pumpRaf) window.cancelAnimationFrame(b.pumpRaf);
+	const tick = () => {
+		const now = bag();
+		if (!now.seeWin || now.seeWin.closed) return;
+		try {
+			if (src.videoWidth > 0) {
+				if (canvas.width !== src.videoWidth || canvas.height !== src.videoHeight) {
+					canvas.width = src.videoWidth;
+					canvas.height = src.videoHeight;
+				}
+				ctx.drawImage(src, 0, 0);
+				markLiveFromCanvas(canvas);
+			}
+		} catch {}
+		now.pumpRaf = window.requestAnimationFrame(tick);
+	};
+	b.pumpRaf = window.requestAnimationFrame(tick);
+	return true;
+}
 function closeSeeWin() {
 	const b = bag();
 	try {
 		if (b.seeWin && !b.seeWin.closed) b.seeWin.close();
 	} catch {}
 	b.seeWin = null;
+	b.eyeOpen = false;
 }
 function clearMedia() {
 	const b = bag();
+	stopPump();
 	b.stream?.getTracks().forEach((t) => t.stop());
 	b.stream = null;
 	if (b.videoEl) {
@@ -406,7 +698,8 @@ function getLiveSnap() {
 		video: b.videoEl,
 		still: b.stillEl,
 		error: b.error,
-		embedded: isEmbeddedFrame()
+		embedded: isEmbeddedFrame(),
+		eyeOpen: Boolean(b.eyeOpen && b.seeWin && !b.seeWin.closed)
 	};
 }
 function subscribeLive(fn) {
@@ -462,33 +755,48 @@ async function attachStream(next, nextKind) {
 	b.error = null;
 	emit();
 }
-function readPopupStream(win) {
-	try {
-		const src = win.document.querySelector("video")?.srcObject;
-		if (src instanceof MediaStream && src.getVideoTracks().some((t) => t.readyState === "live")) return src;
-	} catch {}
-	return null;
-}
 function listenForSeeWindow() {
 	const b = bag();
 	if (b.seeListening) return;
 	b.seeListening = true;
 	window.addEventListener("message", (event) => {
-		if (event.source !== b.seeWin) return;
 		const data = event.data;
 		if (!data || data.channel !== "lucent-see") return;
-		if (data.type === "ready") {
-			const win = b.seeWin;
-			if (!win || win.closed) return;
-			const stream = readPopupStream(win);
-			if (stream) attachStream(stream, "camera");
+		if (data.type === "jpeg" && data.buf instanceof ArrayBuffer) {
+			if (b.seeWin && !b.seeWin.closed) createImageBitmap(new Blob([data.buf], { type: "image/jpeg" })).then(acceptRemoteFrame).catch(() => {});
+			return;
 		}
-		if (data.type === "closed" && b.kind === "camera") stopLiveFeed();
+		if (data.type === "frame" && data.bmp instanceof ImageBitmap) {
+			if (b.seeWin && !b.seeWin.closed) acceptRemoteFrame(data.bmp);
+			else data.bmp.close();
+			return;
+		}
+		if (data.type === "ready") {
+			b.eyeOpen = true;
+			b.kind = "camera";
+			b.error = null;
+			if (b.status === "requesting") b.status = "idle";
+			emit();
+			const win = b.seeWin;
+			if (win && !win.closed) startLocalVideoPump(win);
+			return;
+		}
+		if (data.type === "denied") {
+			b.eyeOpen = Boolean(b.seeWin && !b.seeWin.closed);
+			b.error = "Allow the camera in the eye window.";
+			emit();
+			return;
+		}
+		if (data.type === "closed") {
+			b.eyeOpen = false;
+			if (b.kind === "camera") stopLiveFeed();
+		}
 	});
 }
 async function stealFromPopup(win) {
 	const b = bag();
 	listenForSeeWindow();
+	startLocalVideoPump(win);
 	const deadline = Date.now() + 2e4;
 	while (Date.now() < deadline) {
 		if (win.closed) {
@@ -497,12 +805,8 @@ async function stealFromPopup(win) {
 			emit();
 			return false;
 		}
-		const stream = readPopupStream(win);
-		if (stream) {
-			await attachStream(stream, "camera");
-			return true;
-		}
-		await new Promise((r) => window.setTimeout(r, 120));
+		if (b.eyeOpen || b.stillEl instanceof HTMLCanvasElement && b.stillEl.width > 2) return true;
+		await new Promise((r) => window.setTimeout(r, 80));
 	}
 	b.status = "denied";
 	b.error = "Allow the camera in the sight window.";
@@ -542,79 +846,9 @@ async function startInPageCamera() {
 	}
 }
 function openSeeWindow() {
-	const popup = window.open("about:blank", "lucent-see", "popup=yes,width=360,height=280,menubar=no,toolbar=no,location=no,status=no");
+	const popup = window.open("about:blank", "lucent-see", "popup=yes,width=1100,height=740,menubar=no,toolbar=no,location=no,status=no");
 	if (!popup) return null;
-	const html = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Lucent — live sight</title>
-    <style>
-      html,body{margin:0;height:100%;background:#09090b;color:#ececec;font:15px/1.4 "IBM Plex Sans","Segoe UI",system-ui,sans-serif}
-      body{display:flex;flex-direction:column}
-      video{flex:1;width:100%;object-fit:cover;background:#09090b}
-      .bar{display:flex;align-items:center;gap:12px;padding:12px 14px}
-      .bar p{margin:0;flex:1;font-size:12px;color:#8b9196}
-      button{height:40px;padding:0 14px;border:0;border-radius:8px;background:#c5d0d4;color:#09090b;font:500 13px/1 "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
-      button[hidden]{display:none}
-    </style>
-  </head>
-  <body>
-    <video id="eye" autoplay muted playsinline></video>
-    <div class="bar">
-      <p id="status">Opening the eye…</p>
-      <button id="go" type="button" hidden>Start live sight</button>
-    </div>
-    <script>
-      const video = document.getElementById("eye");
-      const status = document.getElementById("status");
-      const go = document.getElementById("go");
-      let facing = "environment";
-      let stream = null;
-      function tell(type, extra) {
-        if (!window.opener || window.opener.closed) return;
-        window.opener.postMessage(Object.assign({ channel: "lucent-see", type: type }, extra || {}), "*");
-      }
-      async function openEye() {
-        status.textContent = "Opening the eye…";
-        go.hidden = true;
-        try {
-          let next;
-          try {
-            next = await navigator.mediaDevices.getUserMedia({
-              audio: false,
-              video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
-            });
-          } catch (e1) {
-            next = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
-          }
-          if (stream) stream.getTracks().forEach(function(t) { t.stop(); });
-          stream = next;
-          video.srcObject = next;
-          await video.play().catch(function() {});
-          status.textContent = "Live — leave this window open.";
-          tell("ready");
-        } catch (err) {
-          status.textContent = "Allow the camera, then start live sight.";
-          go.hidden = false;
-          tell("denied");
-        }
-      }
-      go.addEventListener("click", function() { void openEye(); });
-      window.addEventListener("message", function(event) {
-        if (event.source !== window.opener) return;
-        if (!event.data || event.data.channel !== "lucent-see") return;
-        if (event.data.type === "flip") {
-          facing = event.data.facing === "user" ? "user" : "environment";
-          void openEye();
-        }
-      });
-      window.addEventListener("beforeunload", function() { tell("closed"); });
-      void openEye();
-    <\/script>
-  </body>
-</html>`;
+	const html = eyePageHtml();
 	try {
 		popup.document.open();
 		popup.document.write(html);
@@ -630,7 +864,22 @@ function openSeeWindow() {
 			return null;
 		}
 	}
+	try {
+		popup.focus();
+		popup.resizeTo(1100, 740);
+	} catch {}
 	return popup;
+}
+function focusSeeWindow() {
+	const b = bag();
+	if (b.seeWin && !b.seeWin.closed) {
+		try {
+			b.seeWin.focus();
+		} catch {}
+		return true;
+	}
+	startDeviceCamera();
+	return false;
 }
 async function startDeviceCamera(nextFacing = bag().facing, opts = {}) {
 	const b = bag();
@@ -639,18 +888,20 @@ async function startDeviceCamera(nextFacing = bag().facing, opts = {}) {
 	b.error = null;
 	emit();
 	const embedded = isEmbeddedFrame();
-	const popup = !opts.silent && embedded ? b.seeWin && !b.seeWin.closed ? b.seeWin : openSeeWindow() : null;
-	if (popup) b.seeWin = popup;
-	if (await startInPageCamera()) {
-		if (popup && !popup.closed) {
-			try {
-				popup.close();
-			} catch {}
-			b.seeWin = null;
+	if (!opts.silent && embedded) {
+		listenForSeeWindow();
+		const popup = b.seeWin && !b.seeWin.closed ? b.seeWin : openSeeWindow();
+		b.seeWin = popup;
+		if (!popup) {
+			b.status = "denied";
+			b.error = "Allow the camera window, then tap Live sight again.";
+			emit();
+			return false;
 		}
-		return true;
+		startLocalVideoPump(popup);
+		return stealFromPopup(popup);
 	}
-	if (popup) return stealFromPopup(popup);
+	if (await startInPageCamera()) return true;
 	if (opts.silent) {
 		b.status = "idle";
 		b.error = null;
@@ -659,7 +910,7 @@ async function startDeviceCamera(nextFacing = bag().facing, opts = {}) {
 	}
 	b.status = "denied";
 	b.kind = null;
-	b.error = embedded ? "Allow the camera window, then tap Live sight again." : "Allow the camera so silicon can see.";
+	b.error = "Allow the camera so silicon can see.";
 	emit();
 	return false;
 }
@@ -1211,14 +1462,14 @@ function Controls() {
 		]
 	});
 }
-var CorneaScene = (0, import_react.lazy)(() => import("./CorneaScene-DPsEiq8i.mjs").then((m) => ({ default: m.CorneaScene })));
-var SightView = (0, import_react.lazy)(() => import("./SightView-B_LvalO6.mjs").then((m) => ({ default: m.SightView })));
+var CorneaScene = (0, import_react.lazy)(() => import("./CorneaScene-CeXhLwwf.mjs").then((m) => ({ default: m.CorneaScene })));
+var SightView = (0, import_react.lazy)(() => import("./SightView-Eqwv0uY8.mjs").then((m) => ({ default: m.SightView })));
 function Readout() {
 	const optics = useOptics();
 	const siliconMm = useCornea((s) => s.siliconMm);
 	const focused = Math.abs(optics.defocusD) < .5;
 	const live = useLiveFeed();
-	const source = live.status === "live" ? live.kind === "camera" ? "your camera" : live.kind === "screen" ? "this screen" : "your photo" : "open";
+	const source = Boolean(live.status === "live" && (live.video || live.still)) ? live.kind === "camera" ? "your camera" : live.kind === "screen" ? "this screen" : "your photo" : live.eyeOpen ? "the eye window" : "sample room";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("dl", {
 		className: "flex flex-wrap justify-end gap-x-5 gap-y-1 font-mono text-xs tabular text-muted",
 		children: [
@@ -1402,4 +1653,4 @@ function Home() {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LucentApp, {});
 }
 //#endregion
-export { flipCamera as a, startDeviceCamera as c, useCornea as d, useCorneaParams as f, traceMeridianRays as g, asphericSag as h, attachDroppedFiles as i, stopLiveFeed as l, WORLDS as m, Button as n, isEmbeddedFrame as o, useOptics as p, attachClipboardData as r, liveSourceReady as s, routes_exports as t, useLiveFeed as u };
+export { traceMeridianRays as _, flipCamera as a, liveSourceReady as c, useLiveFeed as d, useCornea as f, asphericSag as g, WORLDS as h, attachDroppedFiles as i, startDeviceCamera as l, useOptics as m, Button as n, focusSeeWindow as o, useCorneaParams as p, attachClipboardData as r, isEmbeddedFrame as s, routes_exports as t, stopLiveFeed as u };

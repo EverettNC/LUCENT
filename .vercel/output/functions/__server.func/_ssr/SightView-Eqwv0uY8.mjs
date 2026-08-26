@@ -2,19 +2,30 @@ import { i as __toESM } from "../_runtime.mjs";
 import { t as makeFallbackWorld } from "./textures-BRYJucs1.mjs";
 import { a as require_jsx_runtime, o as require_react } from "../_libs/@radix-ui/react-collection+[...].mjs";
 import { o as Camera } from "../_libs/lucide-react.mjs";
-import { a as flipCamera, c as startDeviceCamera, d as useCornea, f as useCorneaParams, i as attachDroppedFiles, l as stopLiveFeed, m as WORLDS, n as Button, o as isEmbeddedFrame, p as useOptics, r as attachClipboardData, s as liveSourceReady, u as useLiveFeed } from "./routes-C6GTwlSG.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/SightView-B_LvalO6.js
+import { a as flipCamera, c as liveSourceReady, d as useLiveFeed, f as useCornea, h as WORLDS, i as attachDroppedFiles, l as startDeviceCamera, m as useOptics, n as Button, o as focusSeeWindow, p as useCorneaParams, r as attachClipboardData, s as isEmbeddedFrame, u as stopLiveFeed } from "./routes-CI_IKDqB.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/SightView-Eqwv0uY8.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 function LightAsk() {
 	const live = useLiveFeed();
 	const busy = live.status === "requesting";
-	if (live.status === "live") return null;
+	if (liveSourceReady(live)) return null;
+	if (live.eyeOpen) return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-bg/70 px-3 py-3",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+			className: "mr-auto min-w-0 text-xs text-muted",
+			children: "This preview cannot hold a camera. Silicon is seeing in the eye window."
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+			size: "sm",
+			onClick: () => focusSeeWindow(),
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {}), "Show eye"]
+		})]
+	});
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-bg/70 px-3 py-3",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 			className: "mr-auto min-w-0 text-xs text-muted",
-			children: live.error || "Live camera through the cornea."
+			children: live.error || (live.embedded ? "This preview cannot hold a camera. Live sight opens as its own eye." : "Live camera through the cornea.")
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
 			size: "sm",
 			disabled: busy,
@@ -401,7 +412,7 @@ function SightView() {
 			gl.deleteTexture(tex);
 		};
 	}, []);
-	const liveLabel = live.status === "live" ? live.kind === "screen" ? "YOUR SCREEN THROUGH CORNEA" : live.kind === "file" ? "YOUR PHOTO THROUGH CORNEA" : "YOUR SIGHT THROUGH CORNEA" : "SILICON RETINA";
+	const liveLabel = liveSrc ? live.kind === "screen" ? "YOUR SCREEN THROUGH CORNEA" : live.kind === "file" ? "YOUR PHOTO THROUGH CORNEA" : "YOUR SIGHT THROUGH CORNEA" : live.eyeOpen ? "SIGHT IS IN THE EYE WINDOW" : "SILICON RETINA";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "relative h-full w-full overflow-hidden bg-bg",
 		children: [
@@ -409,7 +420,7 @@ function SightView() {
 				ref: canvasRef,
 				className: "absolute inset-0 h-full w-full"
 			}),
-			live.status !== "live" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			live.status !== "live" && !live.eyeOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "absolute inset-0 z-[5]",
 				onDragOver: (e) => {
 					e.preventDefault();
@@ -422,6 +433,9 @@ function SightView() {
 					attachDroppedFiles(e.dataTransfer.files);
 				},
 				onClick: () => void startDeviceCamera()
+			}) : live.eyeOpen && !liveSrc ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "absolute inset-0 z-[5]",
+				onClick: () => focusSeeWindow()
 			}) : null,
 			hover ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "pointer-events-none absolute inset-0 z-[6] flex items-center justify-center bg-bg/50",
@@ -442,7 +456,7 @@ function SightView() {
 			}),
 			!compare ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(IncomingPip, {}) : null,
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LightAsk, {}),
-			live.status === "live" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			live.status === "live" || live.eyeOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "absolute right-3 bottom-3 z-10 flex gap-2",
 				children: [live.kind === "camera" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",

@@ -1,9 +1,9 @@
 import { i as __toESM } from "../_runtime.mjs";
-import { C as TextureLoader, S as Texture, T as VideoTexture, _ as SRGBColorSpace, b as ShapeGeometry, c as BufferAttribute, d as HemisphereLight, f as LatheGeometry, g as Path, h as MeshBasicMaterial, i as useThree, m as Mesh, n as Line, p as LinearFilter, r as Canvas, s as PMREMGenerator, t as OrbitControls, u as Color, v as Scene, w as Vector2, x as SphereGeometry, y as Shape } from "../_libs/@react-three/drei+[...].mjs";
+import { C as Texture, E as VideoTexture, S as SphereGeometry, T as Vector2, _ as Path, a as useThree, b as Shape, c as PMREMGenerator, d as Color, f as HemisphereLight, g as MeshBasicMaterial, h as Mesh, i as useFrame, l as BufferAttribute, m as LinearFilter, n as Line, p as LatheGeometry, r as Canvas, t as OrbitControls, v as SRGBColorSpace, w as TextureLoader, x as ShapeGeometry, y as Scene } from "../_libs/@react-three/drei+[...].mjs";
 import { n as makeSiliconTexture, r as makeTableTexture } from "./textures-BRYJucs1.mjs";
 import { a as require_jsx_runtime, o as require_react } from "../_libs/@radix-ui/react-collection+[...].mjs";
-import { d as useCornea, f as useCorneaParams, g as traceMeridianRays, h as asphericSag, m as WORLDS, p as useOptics, s as liveSourceReady, u as useLiveFeed } from "./routes-C6GTwlSG.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/CorneaScene-DPsEiq8i.js
+import { _ as traceMeridianRays, c as liveSourceReady, d as useLiveFeed, f as useCornea, g as asphericSag, h as WORLDS, m as useOptics, p as useCorneaParams } from "./routes-CI_IKDqB.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/CorneaScene-CeXhLwwf.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 function corneaProfile(p) {
@@ -172,6 +172,9 @@ function WorldField() {
 	const live = useLiveFeed();
 	const src = WORLDS.find((w) => w.id === worldId)?.src ?? WORLDS[0].src;
 	const [tex, setTex] = (0, import_react.useState)(null);
+	useFrame(() => {
+		if (tex) tex.needsUpdate = true;
+	});
 	(0, import_react.useEffect)(() => {
 		const source = liveSourceReady(live);
 		if (source instanceof HTMLVideoElement) {

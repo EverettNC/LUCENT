@@ -1,4 +1,4 @@
-import { _ as SRGBColorSpace, l as CanvasTexture, p as LinearFilter } from "../_libs/@react-three/drei+[...].mjs";
+import { m as LinearFilter, u as CanvasTexture, v as SRGBColorSpace } from "../_libs/@react-three/drei+[...].mjs";
 //#region node_modules/.nitro/vite/services/ssr/assets/textures-BRYJucs1.js
 function canvasTex(draw, size = 1024) {
 	const c = document.createElement("canvas");

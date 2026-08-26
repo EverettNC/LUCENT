@@ -61524,4 +61524,4 @@ var OrbitControls = /* @__PURE__ */ import_react.forwardRef(({ makeDefault, came
 	}, restProps));
 });
 //#endregion
-export { TextureLoader as C, Texture as S, VideoTexture as T, SRGBColorSpace as _, require_with_selector as a, ShapeGeometry as b, BufferAttribute as c, HemisphereLight as d, LatheGeometry as f, Path as g, MeshBasicMaterial as h, useThree as i, CanvasTexture as l, Mesh as m, Line as n, createStore$1 as o, LinearFilter as p, Canvas as r, PMREMGenerator as s, OrbitControls as t, Color as u, Scene as v, Vector2 as w, SphereGeometry as x, Shape as y };
+export { Texture as C, VideoTexture as E, SphereGeometry as S, Vector2 as T, Path as _, useThree as a, Shape as b, PMREMGenerator as c, Color as d, HemisphereLight as f, MeshBasicMaterial as g, Mesh as h, useFrame as i, BufferAttribute as l, LinearFilter as m, Line as n, require_with_selector as o, LatheGeometry as p, Canvas as r, createStore$1 as s, OrbitControls as t, CanvasTexture as u, SRGBColorSpace as v, TextureLoader as w, ShapeGeometry as x, Scene as y };
