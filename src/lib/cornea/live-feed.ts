@@ -209,7 +209,7 @@ function listenForSeeWindow() {
   if (b.seeListening) return;
   b.seeListening = true;
   window.addEventListener("message", (event) => {
-    if (event.origin !== window.location.origin) return;
+    if (event.source !== b.seeWin) return;
     const data = event.data as { channel?: string; type?: string } | null;
     if (!data || data.channel !== "lucent-see") return;
     if (data.type === "ready") {
@@ -279,8 +279,101 @@ async function startInPageCamera(): Promise<boolean> {
 }
 
 function openSeeWindow(): Window | null {
-  const url = new URL("/see.html", window.location.origin).toString();
-  return window.open(url, "lucent-see", "popup=yes,width=360,height=280,menubar=no,toolbar=no,location=no,status=no");
+  const popup = window.open(
+    "about:blank",
+    "lucent-see",
+    "popup=yes,width=360,height=280,menubar=no,toolbar=no,location=no,status=no",
+  );
+  if (!popup) return null;
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lucent — live sight</title>
+    <style>
+      html,body{margin:0;height:100%;background:#09090b;color:#ececec;font:15px/1.4 "IBM Plex Sans","Segoe UI",system-ui,sans-serif}
+      body{display:flex;flex-direction:column}
+      video{flex:1;width:100%;object-fit:cover;background:#09090b}
+      .bar{display:flex;align-items:center;gap:12px;padding:12px 14px}
+      .bar p{margin:0;flex:1;font-size:12px;color:#8b9196}
+      button{height:40px;padding:0 14px;border:0;border-radius:8px;background:#c5d0d4;color:#09090b;font:500 13px/1 "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
+      button[hidden]{display:none}
+    </style>
+  </head>
+  <body>
+    <video id="eye" autoplay muted playsinline></video>
+    <div class="bar">
+      <p id="status">Opening the eye…</p>
+      <button id="go" type="button" hidden>Start live sight</button>
+    </div>
+    <script>
+      const video = document.getElementById("eye");
+      const status = document.getElementById("status");
+      const go = document.getElementById("go");
+      let facing = "environment";
+      let stream = null;
+      function tell(type, extra) {
+        if (!window.opener || window.opener.closed) return;
+        window.opener.postMessage(Object.assign({ channel: "lucent-see", type: type }, extra || {}), "*");
+      }
+      async function openEye() {
+        status.textContent = "Opening the eye…";
+        go.hidden = true;
+        try {
+          let next;
+          try {
+            next = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            });
+          } catch (e1) {
+            next = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+          }
+          if (stream) stream.getTracks().forEach(function(t) { t.stop(); });
+          stream = next;
+          video.srcObject = next;
+          await video.play().catch(function() {});
+          status.textContent = "Live — leave this window open.";
+          tell("ready");
+        } catch (err) {
+          status.textContent = "Allow the camera, then start live sight.";
+          go.hidden = false;
+          tell("denied");
+        }
+      }
+      go.addEventListener("click", function() { void openEye(); });
+      window.addEventListener("message", function(event) {
+        if (event.source !== window.opener) return;
+        if (!event.data || event.data.channel !== "lucent-see") return;
+        if (event.data.type === "flip") {
+          facing = event.data.facing === "user" ? "user" : "environment";
+          void openEye();
+        }
+      });
+      window.addEventListener("beforeunload", function() { tell("closed"); });
+      void openEye();
+    </script>
+  </body>
+</html>`;
+  try {
+    popup.document.open();
+    popup.document.write(html);
+    popup.document.close();
+  } catch {
+    try {
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      popup.location.replace(url);
+    } catch {
+      try {
+        popup.close();
+      } catch {
+        /* ignore */
+      }
+      return null;
+    }
+  }
+  return popup;
 }
 
 export async function startDeviceCamera(
@@ -334,7 +427,7 @@ export async function flipCamera() {
   b.facing = next;
   if (b.seeWin && !b.seeWin.closed) {
     try {
-      b.seeWin.postMessage({ channel: "lucent-see", type: "flip", facing: next }, window.location.origin);
+      b.seeWin.postMessage({ channel: "lucent-see", type: "flip", facing: next }, "*");
       return;
     } catch {
       /* reopen */

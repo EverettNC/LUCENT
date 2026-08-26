@@ -2,8 +2,8 @@ import { i as __toESM } from "../_runtime.mjs";
 import { t as makeFallbackWorld } from "./textures-BRYJucs1.mjs";
 import { a as require_jsx_runtime, o as require_react } from "../_libs/@radix-ui/react-collection+[...].mjs";
 import { o as Camera } from "../_libs/lucide-react.mjs";
-import { a as flipCamera, c as startDeviceCamera, d as useCornea, f as useCorneaParams, i as attachDroppedFiles, l as stopLiveFeed, m as WORLDS, n as Button, o as isEmbeddedFrame, p as useOptics, r as attachClipboardData, s as liveSourceReady, u as useLiveFeed } from "./routes-BblyfbN0.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/SightView-DE1GTisT.js
+import { a as flipCamera, c as startDeviceCamera, d as useCornea, f as useCorneaParams, i as attachDroppedFiles, l as stopLiveFeed, m as WORLDS, n as Button, o as isEmbeddedFrame, p as useOptics, r as attachClipboardData, s as liveSourceReady, u as useLiveFeed } from "./routes-C6GTwlSG.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/SightView-B_LvalO6.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 function LightAsk() {
