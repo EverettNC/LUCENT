@@ -2,7 +2,7 @@ import { Camera, ImageIcon, Layers, Monitor, SplitSquareHorizontal } from "lucid
 import { useRef } from "react";
 import { LAYERS, PATHOLOGY, WORLDS, formatDiopter, formatMm, type PathologyId } from "@/lib/cornea/optics";
 import {
-  attachLocalFile,
+  onSightFileInput,
   startDeviceCamera,
   startScreenFeed,
   stopLiveFeed,
@@ -212,14 +212,9 @@ export function Controls() {
         <input
           ref={photoRef}
           type="file"
-          accept="image/*"
-          capture="environment"
+          accept="image/*,video/*"
           className="sr-only"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) void attachLocalFile(file);
-            e.target.value = "";
-          }}
+          onChange={onSightFileInput}
         />
         <div className="flex flex-col gap-2">
           <Button
@@ -238,12 +233,15 @@ export function Controls() {
             className="w-full"
             disabled={live.status === "requesting"}
             onClick={() => {
-              if (live.status === "live" && live.kind === "camera") stopLiveFeed();
-              else void startDeviceCamera();
+              if (live.status === "live" && live.kind === "camera") {
+                stopLiveFeed();
+                return;
+              }
+              void startDeviceCamera();
             }}
           >
             <Camera />
-            {live.kind === "camera" && live.status === "live" ? "Camera live — your sight" : "Open camera"}
+            {live.kind === "camera" && live.status === "live" ? "Camera live — your sight" : "Live sight"}
           </Button>
           <Button
             type="button"

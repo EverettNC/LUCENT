@@ -1,45 +1,26 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as makeFallbackWorld } from "./textures-BRYJucs1.mjs";
 import { a as require_jsx_runtime, o as require_react } from "../_libs/@radix-ui/react-collection+[...].mjs";
-import { a as Image$1, o as Camera } from "../_libs/lucide-react.mjs";
-import { a as onSightFileInput, c as useLiveFeed, d as useOptics, f as WORLDS, i as liveSourceReady, l as useCornea, n as Button, o as startDeviceCamera, r as flipCamera, s as stopLiveFeed, u as useCorneaParams } from "./routes-DBGzZvbW.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/SightView-70llg7j6.js
+import { o as Camera } from "../_libs/lucide-react.mjs";
+import { a as flipCamera, c as startDeviceCamera, d as useCornea, f as useCorneaParams, i as attachDroppedFiles, l as stopLiveFeed, m as WORLDS, n as Button, o as isEmbeddedFrame, p as useOptics, r as attachClipboardData, s as liveSourceReady, u as useLiveFeed } from "./routes-BblyfbN0.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/SightView-DE1GTisT.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 function LightAsk() {
 	const live = useLiveFeed();
-	const photoRef = (0, import_react.useRef)(null);
 	const busy = live.status === "requesting";
 	if (live.status === "live") return null;
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-bg/70 px-3 py-3",
-		children: [
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-				ref: photoRef,
-				type: "file",
-				accept: "image/*",
-				capture: "environment",
-				className: "sr-only",
-				onChange: onSightFileInput
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-				className: "mr-auto min-w-0 text-xs text-muted",
-				children: live.error ?? "Optional — photo of what you see, or live camera."
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-				size: "sm",
-				disabled: busy,
-				onClick: () => photoRef.current?.click(),
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Image$1, {}), "Photo"]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-				size: "sm",
-				variant: "secondary",
-				disabled: busy,
-				onClick: () => void startDeviceCamera(),
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {}), busy ? "Asking" : "Camera"]
-			})
-		]
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+			className: "mr-auto min-w-0 text-xs text-muted",
+			children: live.error || "Live camera through the cornea."
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+			size: "sm",
+			disabled: busy,
+			onClick: () => void startDeviceCamera(),
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {}), busy ? "Opening eye" : "Live sight"]
+		})]
 	});
 }
 var VERT = `
@@ -213,6 +194,7 @@ function SightView() {
 	const setDemoWorld = useCornea((s) => s.setDemoWorld);
 	const live = useLiveFeed();
 	const liveSrc = liveSourceReady(live);
+	const [hover, setHover] = (0, import_react.useState)(false);
 	const frame = (0, import_react.useRef)({
 		params,
 		optics,
@@ -239,6 +221,17 @@ function SightView() {
 	(0, import_react.useEffect)(() => {
 		if (live.status === "live") setDemoWorld(false);
 	}, [live.status, setDemoWorld]);
+	(0, import_react.useEffect)(() => {
+		const onPaste = (e) => {
+			attachClipboardData(e.clipboardData);
+		};
+		window.addEventListener("paste", onPaste);
+		return () => window.removeEventListener("paste", onPaste);
+	}, []);
+	(0, import_react.useEffect)(() => {
+		if (isEmbeddedFrame()) return;
+		startDeviceCamera("environment", { silent: true });
+	}, []);
 	(0, import_react.useEffect)(() => {
 		if (!demoWorld) {
 			imgRef.current = null;
@@ -416,6 +409,27 @@ function SightView() {
 				ref: canvasRef,
 				className: "absolute inset-0 h-full w-full"
 			}),
+			live.status !== "live" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "absolute inset-0 z-[5]",
+				onDragOver: (e) => {
+					e.preventDefault();
+					setHover(true);
+				},
+				onDragLeave: () => setHover(false),
+				onDrop: (e) => {
+					e.preventDefault();
+					setHover(false);
+					attachDroppedFiles(e.dataTransfer.files);
+				},
+				onClick: () => void startDeviceCamera()
+			}) : null,
+			hover ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "pointer-events-none absolute inset-0 z-[6] flex items-center justify-center bg-bg/50",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "text-sm text-fg",
+					children: "Drop still light only if you need it"
+				})
+			}) : null,
 			compare ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 				className: "pointer-events-none absolute top-3 left-3 font-mono text-xs tracking-wide text-fg/70",
 				children: "RAW"

@@ -1,7 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WORLDS, type CorneaParams, type OpticalReport } from "@/lib/cornea/optics";
 import { makeFallbackWorld } from "@/lib/cornea/textures";
-import { flipCamera, liveSourceReady, stopLiveFeed, useLiveFeed } from "@/lib/cornea/live-feed";
+import {
+  attachClipboardData,
+  attachDroppedFiles,
+  flipCamera,
+  isEmbeddedFrame,
+  liveSourceReady,
+  startDeviceCamera,
+  stopLiveFeed,
+  useLiveFeed,
+} from "@/lib/cornea/live-feed";
 import { useCornea, useCorneaParams, useOptics } from "@/lib/cornea/store";
 import { LightAsk } from "./LightAsk";
 
@@ -187,6 +196,7 @@ export function SightView() {
   const setDemoWorld = useCornea((s) => s.setDemoWorld);
   const live = useLiveFeed();
   const liveSrc = liveSourceReady(live);
+  const [hover, setHover] = useState(false);
   const frame = useRef<FrameState>({
     params,
     optics,
@@ -211,6 +221,19 @@ export function SightView() {
   useEffect(() => {
     if (live.status === "live") setDemoWorld(false);
   }, [live.status, setDemoWorld]);
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      void attachClipboardData(e.clipboardData);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
+  useEffect(() => {
+    if (isEmbeddedFrame()) return;
+    void startDeviceCamera("environment", { silent: true });
+  }, []);
 
   useEffect(() => {
     if (!demoWorld) {
@@ -392,6 +415,27 @@ export function SightView() {
   return (
     <div className="relative h-full w-full overflow-hidden bg-bg">
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      {live.status !== "live" ? (
+        <div
+          className="absolute inset-0 z-[5]"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setHover(true);
+          }}
+          onDragLeave={() => setHover(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setHover(false);
+            void attachDroppedFiles(e.dataTransfer.files);
+          }}
+          onClick={() => void startDeviceCamera()}
+        />
+      ) : null}
+      {hover ? (
+        <div className="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center bg-bg/50">
+          <p className="text-sm text-fg">Drop still light only if you need it</p>
+        </div>
+      ) : null}
       {compare ? (
         <>
           <span className="pointer-events-none absolute top-3 left-3 font-mono text-xs tracking-wide text-fg/70">

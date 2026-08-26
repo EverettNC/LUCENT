@@ -15,20 +15,43 @@ export interface LiveSnap {
 
 type Listener = () => void;
 
-const listeners = new Set<Listener>();
-
-function emit() {
-  listeners.forEach((fn) => fn());
+interface Bag {
+  videoEl: HTMLVideoElement | null;
+  stream: MediaStream | null;
+  objectUrl: string | null;
+  stillEl: StillEl | null;
+  status: LiveStatus;
+  kind: LiveKind;
+  error: string | null;
+  facing: "environment" | "user";
+  listeners: Set<Listener>;
+  seeWin: Window | null;
+  seeListening: boolean;
 }
 
-let videoEl: HTMLVideoElement | null = null;
-let stream: MediaStream | null = null;
-let objectUrl: string | null = null;
-let stillEl: StillEl | null = null;
-let status: LiveStatus = "idle";
-let kind: LiveKind = null;
-let error: string | null = null;
-let facing: "environment" | "user" = "environment";
+function bag(): Bag {
+  const g = globalThis as typeof globalThis & { __lucentSight?: Bag };
+  if (!g.__lucentSight) {
+    g.__lucentSight = {
+      videoEl: null,
+      stream: null,
+      objectUrl: null,
+      stillEl: null,
+      status: "idle",
+      kind: null,
+      error: null,
+      facing: "environment",
+      listeners: new Set(),
+      seeWin: null,
+      seeListening: false,
+    };
+  }
+  return g.__lucentSight;
+}
+
+function emit() {
+  bag().listeners.forEach((fn) => fn());
+}
 
 export function isEmbeddedFrame(): boolean {
   if (typeof window === "undefined") return false;
@@ -39,70 +62,76 @@ export function isEmbeddedFrame(): boolean {
   }
 }
 
-function ensureVideo() {
-  if (!videoEl) {
-    videoEl = document.createElement("video");
-    videoEl.muted = true;
-    videoEl.autoplay = true;
-    videoEl.playsInline = true;
-    videoEl.setAttribute("playsinline", "");
-    videoEl.setAttribute("webkit-playsinline", "");
-    videoEl.setAttribute("muted", "");
+export function liveStreamBlocked(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const policy =
+      (document as Document & { permissionsPolicy?: { allowsFeature: (f: string) => boolean } }).permissionsPolicy ||
+      (document as Document & { featurePolicy?: { allowsFeature: (f: string) => boolean } }).featurePolicy;
+    if (policy && typeof policy.allowsFeature === "function") {
+      return policy.allowsFeature("camera") === false;
+    }
+  } catch {
+    /* ignore */
   }
-  return videoEl;
+  return false;
+}
+
+function ensureVideo() {
+  const b = bag();
+  if (!b.videoEl) {
+    b.videoEl = document.createElement("video");
+    b.videoEl.muted = true;
+    b.videoEl.autoplay = true;
+    b.videoEl.playsInline = true;
+    b.videoEl.setAttribute("playsinline", "");
+    b.videoEl.setAttribute("webkit-playsinline", "");
+    b.videoEl.setAttribute("muted", "");
+  }
+  return b.videoEl;
+}
+
+function closeSeeWin() {
+  const b = bag();
+  try {
+    if (b.seeWin && !b.seeWin.closed) b.seeWin.close();
+  } catch {
+    /* ignore */
+  }
+  b.seeWin = null;
 }
 
 function clearMedia() {
-  stream?.getTracks().forEach((t) => t.stop());
-  stream = null;
-  if (videoEl) {
-    videoEl.pause();
-    videoEl.srcObject = null;
-    videoEl.removeAttribute("src");
-    videoEl.load();
+  const b = bag();
+  b.stream?.getTracks().forEach((t) => t.stop());
+  b.stream = null;
+  if (b.videoEl) {
+    b.videoEl.pause();
+    b.videoEl.srcObject = null;
+    b.videoEl.removeAttribute("src");
+    b.videoEl.load();
   }
-  if (objectUrl) {
-    URL.revokeObjectURL(objectUrl);
-    objectUrl = null;
+  if (b.objectUrl) {
+    URL.revokeObjectURL(b.objectUrl);
+    b.objectUrl = null;
   }
-  stillEl = null;
-}
-
-function messageFor(err: unknown): { status: LiveStatus; text: string } {
-  const name = err instanceof DOMException ? err.name : "";
-  if (name === "NotFoundError" || name === "OverconstrainedError") {
-    return { status: "missing", text: "No camera on this device. Take a photo of what you see instead." };
-  }
-  if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
-    return {
-      status: "denied",
-      text: "This window cannot keep a live camera. Take a photo of the room in front of you — silicon will look at that.",
-    };
-  }
-  if (name === "NotSupportedError" || name === "TypeError") {
-    return {
-      status: "denied",
-      text: "Live camera is blocked in this preview. Take a photo of what you see.",
-    };
-  }
-  return {
-    status: "denied",
-    text: "Could not open a live camera. Take a photo of what you see instead.",
-  };
+  b.stillEl = null;
 }
 
 export function getLiveSnap(): LiveSnap {
+  const b = bag();
   return {
-    status,
-    kind,
-    video: videoEl,
-    still: stillEl,
-    error,
+    status: b.status,
+    kind: b.kind,
+    video: b.videoEl,
+    still: b.stillEl,
+    error: b.error,
     embedded: isEmbeddedFrame(),
   };
 }
 
 export function subscribeLive(fn: Listener) {
+  const listeners = bag().listeners;
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
@@ -133,73 +162,198 @@ function waitForVideo(video: HTMLVideoElement) {
 }
 
 async function attachStream(next: MediaStream, nextKind: LiveKind) {
-  clearMedia();
-  stream = next;
-  kind = nextKind;
+  const b = bag();
+  if (b.stream && b.stream !== next) {
+    b.stream.getTracks().forEach((t) => t.stop());
+  }
+  if (b.objectUrl) {
+    URL.revokeObjectURL(b.objectUrl);
+    b.objectUrl = null;
+  }
+  b.stillEl = null;
+  b.stream = next;
+  b.kind = nextKind;
   const video = ensureVideo();
   video.srcObject = next;
   try {
     await video.play();
   } catch {
-    /* autoplay can wait for a later frame */
+    /* autoplay can wait */
   }
   await waitForVideo(video);
-  status = "live";
-  error = null;
+  next.getVideoTracks().forEach((track) => {
+    track.addEventListener("ended", () => {
+      if (bag().stream === next) stopLiveFeed();
+    });
+  });
+  b.status = "live";
+  b.error = null;
   emit();
 }
 
-export async function startDeviceCamera(nextFacing: "environment" | "user" = facing) {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    status = "missing";
-    kind = null;
-    error = "This browser has no camera API. Take a photo of what you see.";
-    emit();
-    return;
+function readPopupStream(win: Window): MediaStream | null {
+  try {
+    const video = win.document.querySelector("video");
+    const src = video?.srcObject;
+    if (src instanceof MediaStream && src.getVideoTracks().some((t) => t.readyState === "live")) {
+      return src;
+    }
+  } catch {
+    /* opener access not ready */
   }
-  facing = nextFacing;
-  status = "requesting";
-  error = null;
+  return null;
+}
+
+function listenForSeeWindow() {
+  const b = bag();
+  if (b.seeListening) return;
+  b.seeListening = true;
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin) return;
+    const data = event.data as { channel?: string; type?: string } | null;
+    if (!data || data.channel !== "lucent-see") return;
+    if (data.type === "ready") {
+      const win = b.seeWin;
+      if (!win || win.closed) return;
+      const stream = readPopupStream(win);
+      if (stream) void attachStream(stream, "camera");
+    }
+    if (data.type === "closed" && b.kind === "camera") {
+      stopLiveFeed();
+    }
+  });
+}
+
+async function stealFromPopup(win: Window): Promise<boolean> {
+  const b = bag();
+  listenForSeeWindow();
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    if (win.closed) {
+      b.status = "idle";
+      b.error = null;
+      emit();
+      return false;
+    }
+    const stream = readPopupStream(win);
+    if (stream) {
+      await attachStream(stream, "camera");
+      return true;
+    }
+    await new Promise((r) => window.setTimeout(r, 120));
+  }
+  b.status = "denied";
+  b.error = "Allow the camera in the sight window.";
   emit();
+  return false;
+}
+
+async function startInPageCamera(): Promise<boolean> {
+  const b = bag();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    b.status = "missing";
+    b.error = "This browser has no camera.";
+    emit();
+    return false;
+  }
   try {
     let next: MediaStream;
     try {
       next = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          facingMode: { ideal: facing },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          facingMode: { ideal: b.facing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
       });
     } catch {
       next = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
     }
+    closeSeeWin();
     await attachStream(next, "camera");
-  } catch (err) {
-    clearMedia();
-    const mapped = messageFor(err);
-    status = mapped.status;
-    kind = null;
-    error = mapped.text;
-    emit();
+    return true;
+  } catch {
+    return false;
   }
+}
+
+function openSeeWindow(): Window | null {
+  const url = new URL("/see.html", window.location.origin).toString();
+  return window.open(url, "lucent-see", "popup=yes,width=360,height=280,menubar=no,toolbar=no,location=no,status=no");
+}
+
+export async function startDeviceCamera(
+  nextFacing: "environment" | "user" = bag().facing,
+  opts: { silent?: boolean } = {},
+) {
+  const b = bag();
+  b.facing = nextFacing ?? b.facing;
+  b.status = "requesting";
+  b.error = null;
+  emit();
+
+  const embedded = isEmbeddedFrame();
+  const popup = !opts.silent && embedded ? (b.seeWin && !b.seeWin.closed ? b.seeWin : openSeeWindow()) : null;
+  if (popup) b.seeWin = popup;
+
+  const inPage = await startInPageCamera();
+  if (inPage) {
+    if (popup && !popup.closed) {
+      try {
+        popup.close();
+      } catch {
+        /* ignore */
+      }
+      b.seeWin = null;
+    }
+    return true;
+  }
+
+  if (popup) return stealFromPopup(popup);
+
+  if (opts.silent) {
+    b.status = "idle";
+    b.error = null;
+    emit();
+    return false;
+  }
+
+  b.status = "denied";
+  b.kind = null;
+  b.error = embedded
+    ? "Allow the camera window, then tap Live sight again."
+    : "Allow the camera so silicon can see.";
+  emit();
+  return false;
 }
 
 export async function flipCamera() {
-  await startDeviceCamera(facing === "environment" ? "user" : "environment");
+  const b = bag();
+  const next = b.facing === "environment" ? "user" : "environment";
+  b.facing = next;
+  if (b.seeWin && !b.seeWin.closed) {
+    try {
+      b.seeWin.postMessage({ channel: "lucent-see", type: "flip", facing: next }, window.location.origin);
+      return;
+    } catch {
+      /* reopen */
+    }
+  }
+  await startDeviceCamera(next);
 }
 
 export async function startScreenFeed() {
+  const b = bag();
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    status = "missing";
-    kind = null;
-    error = "This browser cannot share a screen. Take a photo of what you see.";
+    b.status = "missing";
+    b.kind = null;
+    b.error = "This browser cannot share a screen.";
     emit();
     return;
   }
-  status = "requesting";
-  error = null;
+  b.status = "requesting";
+  b.error = null;
   emit();
   try {
     const next = await navigator.mediaDevices.getDisplayMedia({
@@ -210,12 +364,11 @@ export async function startScreenFeed() {
       track.addEventListener("ended", () => stopLiveFeed());
     });
     await attachStream(next, "screen");
-  } catch (err) {
+  } catch {
     clearMedia();
-    const mapped = messageFor(err);
-    status = mapped.status;
-    kind = null;
-    error = mapped.text;
+    b.status = "idle";
+    b.kind = null;
+    b.error = null;
     emit();
   }
 }
@@ -246,22 +399,25 @@ function guessType(name: string) {
 }
 
 export async function attachLocalFile(file: File) {
+  const b = bag();
   const type = file.type || guessType(file.name);
   if (!type.startsWith("image/") && !type.startsWith("video/")) {
-    status = "denied";
-    kind = null;
-    error = "That file is not a photo or video.";
+    b.status = "denied";
+    b.kind = null;
+    b.error = "That file is not a photo or video.";
     emit();
     return;
   }
-  const stable = new File([file], file.name || "sight", { type, lastModified: file.lastModified });
+  const buffer = await file.arrayBuffer();
+  const stable = new File([buffer], file.name || "sight", { type, lastModified: file.lastModified });
+  closeSeeWin();
   clearMedia();
-  status = "requesting";
-  kind = "file";
-  error = null;
+  b.status = "requesting";
+  b.kind = "file";
+  b.error = null;
   emit();
   const url = URL.createObjectURL(stable);
-  objectUrl = url;
+  b.objectUrl = url;
   if (type.startsWith("video/")) {
     const video = ensureVideo();
     video.srcObject = null;
@@ -272,27 +428,34 @@ export async function attachLocalFile(file: File) {
       /* wait */
     }
     await waitForVideo(video);
-    status = "live";
+    b.status = "live";
     emit();
     return;
   }
   const img = new Image();
   try {
     await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error("image"));
+      const timer = window.setTimeout(() => reject(new Error("image-timeout")), 4000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("image"));
+      };
       img.src = url;
     });
-    stillEl = await rasterizeStill(img);
+    b.stillEl = await rasterizeStill(img);
   } catch {
-    status = "denied";
-    kind = null;
-    error = "Could not read that photo. Try another still of what you see.";
+    b.status = "denied";
+    b.kind = null;
+    b.error = "Could not read that still.";
     emit();
     return;
   }
-  status = "live";
-  error = null;
+  b.status = "live";
+  b.error = null;
   emit();
 }
 
@@ -334,10 +497,12 @@ export async function attachClipboardData(data: DataTransfer | null | undefined)
 }
 
 export function stopLiveFeed() {
+  const b = bag();
+  closeSeeWin();
   clearMedia();
-  status = "idle";
-  kind = null;
-  error = null;
+  b.status = "idle";
+  b.kind = null;
+  b.error = null;
   emit();
 }
 
