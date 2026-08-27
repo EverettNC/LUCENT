@@ -1,7 +1,8 @@
-import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { LAYERS, formatDiopter } from "@/lib/cornea/optics";
 import { useLiveFeed } from "@/lib/cornea/live-feed";
 import { useCornea, useOptics } from "@/lib/cornea/store";
+import { eyeFromLive, postLucentHouse } from "@/lib/cornea/house-record";
 import { Controls } from "./Controls";
 import { cn } from "@/lib/utils";
 
@@ -91,6 +92,23 @@ class GlBoundary extends Component<{ children: ReactNode; fallback: ReactNode },
 export function LucentApp() {
   const selectedLayer = useCornea((s) => s.selectedLayer);
   const layer = LAYERS.find((l) => l.id === selectedLayer);
+  const live = useLiveFeed();
+  const optics = useOptics();
+
+  useEffect(() => {
+    const emit = () =>
+      postLucentHouse(
+        eyeFromLive({
+          status: live.status,
+          kind: live.kind,
+          transmission: optics.transmission,
+          defocusD: optics.defocusD,
+        }),
+      );
+    emit();
+    const id = window.setInterval(emit, 8000);
+    return () => window.clearInterval(id);
+  }, [live.status, live.kind, optics.transmission, optics.defocusD]);
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-bg text-fg">
