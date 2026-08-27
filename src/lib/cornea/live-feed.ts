@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { eyePageHtml } from "./eye-page";
 
 export type LiveStatus = "idle" | "requesting" | "live" | "denied" | "missing";
 export type LiveKind = "camera" | "screen" | "file" | null;
@@ -288,6 +287,13 @@ function listenForSeeWindow() {
   window.addEventListener("message", (event) => {
     const data = event.data as { channel?: string; type?: string; bmp?: ImageBitmap; buf?: ArrayBuffer } | null;
     if (!data || data.channel !== "lucent-see") return;
+    if (event.source && event.source !== window) {
+      try {
+        b.seeWin = event.source as Window;
+      } catch {
+        /* ignore */
+      }
+    }
     if (data.type === "jpeg" && data.buf instanceof ArrayBuffer) {
       if (b.seeWin && !b.seeWin.closed) {
         void createImageBitmap(new Blob([data.buf], { type: "image/jpeg" })).then(acceptRemoteFrame).catch(() => {});
@@ -376,37 +382,41 @@ async function startInPageCamera(): Promise<boolean> {
 }
 
 function openSeeWindow(): Window | null {
-  const popup = window.open(
-    "about:blank",
-    "lucent-see",
-    "popup=yes,width=1100,height=740,menubar=no,toolbar=no,location=no,status=no",
-  );
-  if (!popup) return null;
-  const html = eyePageHtml();
+  let popup: Window | null = null;
   try {
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
+    popup = window.open(
+      "/see",
+      "lucent-see",
+      "popup=yes,width=1100,height=740,menubar=no,toolbar=no,location=no,status=no",
+    );
   } catch {
+    popup = null;
+  }
+  if (!popup) {
     try {
-      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-      popup.location.replace(url);
+      popup = window.open("/see", "lucent-see");
     } catch {
-      try {
-        popup.close();
-      } catch {
-        /* ignore */
-      }
-      return null;
+      popup = null;
     }
+  }
+  if (!popup) {
+    window.location.assign("/see");
+    return null;
   }
   try {
     popup.focus();
-    popup.resizeTo(1100, 740);
   } catch {
     /* ignore */
   }
   return popup;
+}
+
+export function prepareEyeWindow() {
+  listenForSeeWindow();
+  const b = bag();
+  b.status = "requesting";
+  b.error = null;
+  emit();
 }
 
 export function focusSeeWindow() {
@@ -439,8 +449,8 @@ export async function startDeviceCamera(
     const popup = b.seeWin && !b.seeWin.closed ? b.seeWin : openSeeWindow();
     b.seeWin = popup;
     if (!popup) {
-      b.status = "denied";
-      b.error = "Allow the camera window, then tap Live sight again.";
+      b.status = "requesting";
+      b.error = "Opening the eye…";
       emit();
       return false;
     }

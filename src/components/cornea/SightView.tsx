@@ -417,7 +417,7 @@ export function SightView() {
   return (
     <div className="relative h-full w-full overflow-hidden bg-bg">
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-      {live.status !== "live" && !live.eyeOpen ? (
+      {live.status !== "live" && !live.eyeOpen && !live.embedded ? (
         <div
           className="absolute inset-0 z-[5]"
           onDragOver={(e) => {

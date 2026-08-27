@@ -12,6 +12,7 @@ import { useCornea, useCorneaParams, useOptics } from "@/lib/cornea/store";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
+import { EyeLink } from "./EyeLink";
 
 function Field({
   label,
@@ -227,22 +228,26 @@ export function Controls() {
             <ImageIcon />
             Photo of what I see
           </Button>
-          <Button
-            type="button"
-            variant={live.kind === "camera" && live.status === "live" ? "primary" : "secondary"}
-            className="w-full"
-            disabled={live.status === "requesting"}
-            onClick={() => {
-              if (live.status === "live" && live.kind === "camera") {
-                stopLiveFeed();
-                return;
-              }
-              void startDeviceCamera();
-            }}
-          >
-            <Camera />
-            {live.kind === "camera" && live.status === "live" ? "Camera live — your sight" : "Live sight"}
-          </Button>
+          {live.embedded ? (
+            <EyeLink className="w-full" size="md" />
+          ) : (
+            <Button
+              type="button"
+              variant={live.kind === "camera" && live.status === "live" ? "primary" : "secondary"}
+              className="w-full"
+              disabled={live.status === "requesting"}
+              onClick={() => {
+                if (live.status === "live" && live.kind === "camera") {
+                  stopLiveFeed();
+                  return;
+                }
+                void startDeviceCamera();
+              }}
+            >
+              <Camera />
+              {live.kind === "camera" && live.status === "live" ? "Camera live — your sight" : "Live sight"}
+            </Button>
+          )}
           <Button
             type="button"
             variant={live.kind === "screen" && live.status === "live" ? "primary" : "secondary"}

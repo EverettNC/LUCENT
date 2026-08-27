@@ -53,6 +53,7 @@ function injectHeadStreaming(response: Response, host: string): Response {
   );
   const headers = new Headers(response.headers);
   headers.delete("content-length");
+  headers.set("Permissions-Policy", "camera=(self), microphone=(), display-capture=(self)");
   return new Response(transformed, {
     status: response.status,
     statusText: response.statusText,
@@ -75,6 +76,7 @@ export default async function grokPwaMiddleware(
       headers: {
         "content-type": "application/manifest+json; charset=utf-8",
         "cache-control": "no-cache",
+        "Permissions-Policy": "camera=(self), microphone=(), display-capture=(self)",
       },
     });
   }
@@ -92,6 +94,7 @@ export default async function grokPwaMiddleware(
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-cache",
+        "Permissions-Policy": "camera=(self), microphone=(), display-capture=(self)",
       },
     });
   }

@@ -13,6 +13,10 @@ export const Route = createRootRoute({
       { title: APP_NAME },
       { name: "theme-color", content: "#09090b" },
       {
+        httpEquiv: "Permissions-Policy",
+        content: "camera=(self), microphone=(), display-capture=(self)",
+      },
+      {
         name: "description",
         content: "A synthetic biological cornea for silicon vision.",
       },

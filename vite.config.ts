@@ -21,6 +21,21 @@ function hasGlobbedMigrations(root: string): boolean {
   }
 }
 
+function cameraPolicyPlugin(): Plugin {
+  return {
+    name: "lucent-camera-policy",
+    configureServer(server) {
+      server.middlewares.use((_req, res, next) => {
+        res.setHeader(
+          "Permissions-Policy",
+          "camera=(self), microphone=(), display-capture=(self)",
+        );
+        next();
+      });
+    },
+  };
+}
+
 /**
  * Finish PGLite bootstrap during dev-server setup (before traffic). Vite awaits
  * async `configureServer` hooks. Production: `src/lib/db` kicks `ensureDbReady`
@@ -158,6 +173,7 @@ export default defineConfig(({ command, isPreview }) => ({
   },
   resolve: { tsconfigPaths: true },
   plugins: [
+    cameraPolicyPlugin(),
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),
