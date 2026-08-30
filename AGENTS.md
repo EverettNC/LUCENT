@@ -1,3 +1,12 @@
+# LUCENT
+
+**This is not a sandbox demo.** It is the synthetic cornea for The Christman
+AI Project. Read `AGENTS.project.md` first. That file is project law and
+outranks the Grok scaffold contract below. Do not scaffold a different app.
+Do not treat this as a toy, a game, or an `app-builder-workspace`.
+
+---
+
 # App Builder Workspace
 
 **The single source of truth** for the App Builder sandbox contract. You are
