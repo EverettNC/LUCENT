@@ -10,14 +10,10 @@ import {
   type PathologyId,
 } from "./optics";
 
-export type WorldId = "window" | "still-life" | "colonnade";
-
 interface CorneaState extends CorneaParams {
   pathology: PathologyId;
-  worldId: WorldId;
   cameraOn: boolean;
   cameraError: string | null;
-  demoWorld: boolean;
   compare: boolean;
   showRays: boolean;
   crossSection: boolean;
@@ -26,8 +22,6 @@ interface CorneaState extends CorneaParams {
   intro: boolean;
   setParam: <K extends keyof CorneaParams>(key: K, value: CorneaParams[K]) => void;
   applyPathology: (id: PathologyId) => void;
-  setWorld: (id: WorldId) => void;
-  setDemoWorld: (v: boolean) => void;
   setCameraOn: (on: boolean, error?: string | null) => void;
   setCompare: (v: boolean) => void;
   setShowRays: (v: boolean) => void;
@@ -40,10 +34,8 @@ interface CorneaState extends CorneaParams {
 export const useCornea = create<CorneaState>((set) => ({
   ...DEFAULT_CORNEA,
   pathology: "healthy",
-  worldId: "window",
   cameraOn: false,
   cameraError: null,
-  demoWorld: true,
   compare: false,
   showRays: true,
   crossSection: false,
@@ -57,13 +49,11 @@ export const useCornea = create<CorneaState>((set) => ({
       ...DEFAULT_CORNEA,
       ...PATHOLOGY[id].patch,
     }),
-  setWorld: (id) => set({ worldId: id, cameraOn: false, cameraError: null, demoWorld: true }),
-  setDemoWorld: (v) => set({ demoWorld: v }),
   setCameraOn: (on, error = null) =>
     set(
       on
-        ? { cameraOn: true, cameraError: error ?? null, demoWorld: false }
-        : { cameraOn: false, cameraError: error ?? null, demoWorld: true },
+        ? { cameraOn: true, cameraError: error ?? null }
+        : { cameraOn: false, cameraError: error ?? null },
     ),
   setCompare: (v) => set({ compare: v }),
   setShowRays: (v) => set({ showRays: v }),

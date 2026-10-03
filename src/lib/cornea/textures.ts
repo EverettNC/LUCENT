@@ -71,32 +71,3 @@ export function makeTableTexture() {
   }, 512);
 }
 
-export function makeFallbackWorld() {
-  const c = document.createElement("canvas");
-  c.width = 1600;
-  c.height = 900;
-  const ctx = c.getContext("2d");
-  if (!ctx) return c;
-  const g = ctx.createLinearGradient(0, 0, 0, 900);
-  g.addColorStop(0, "#8aa0b0");
-  g.addColorStop(0.45, "#c5c1b2");
-  g.addColorStop(1, "#6d6a62");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 1600, 900);
-  ctx.fillStyle = "#d8dde0";
-  ctx.fillRect(180, 80, 1240, 740);
-  ctx.fillStyle = "#9eb0bc";
-  ctx.fillRect(210, 110, 1180, 500);
-  ctx.fillStyle = "#4d5a48";
-  for (let i = 0; i < 9; i++) {
-    const x = 260 + i * 130;
-    ctx.beginPath();
-    ctx.moveTo(x, 610);
-    ctx.lineTo(x + 40, 280);
-    ctx.lineTo(x + 90, 610);
-    ctx.fill();
-  }
-  ctx.fillStyle = "#3d3a36";
-  ctx.fillRect(210, 610, 1180, 180);
-  return c;
-}

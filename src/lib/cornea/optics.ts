@@ -277,23 +277,3 @@ export const LAYERS = [
 
 export type LayerId = (typeof LAYERS)[number]["id"];
 
-export const WORLDS = [
-  {
-    id: "window",
-    src: "/worlds/window.jpg",
-    label: "Window",
-    note: "Near-field garden. Depth and glare.",
-  },
-  {
-    id: "still-life",
-    src: "/worlds/still-life.jpg",
-    label: "Still life",
-    note: "Specular glass, mixed distances.",
-  },
-  {
-    id: "colonnade",
-    src: "/worlds/colonnade.jpg",
-    label: "Colonnade",
-    note: "Deep perspective, high contrast.",
-  },
-] as const;

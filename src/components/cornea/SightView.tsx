@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { WORLDS, type CorneaParams, type OpticalReport } from "@/lib/cornea/optics";
-import { makeFallbackWorld } from "@/lib/cornea/textures";
+import { type CorneaParams, type OpticalReport } from "@/lib/cornea/optics";
 import {
   attachClipboardData,
   attachDroppedFiles,
@@ -149,7 +148,6 @@ interface FrameState {
   compare: boolean;
   mosaic: boolean;
   live: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null;
-  demo: HTMLImageElement | HTMLCanvasElement | null;
 }
 
 function IncomingPip() {
@@ -186,15 +184,11 @@ function IncomingPip() {
 
 export function SightView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const imgRef = useRef<HTMLImageElement | HTMLCanvasElement | null>(null);
   const params = useCorneaParams();
   const optics = useOptics();
-  const worldId = useCornea((s) => s.worldId);
-  const demoWorld = useCornea((s) => s.demoWorld);
   const compare = useCornea((s) => s.compare);
   const mosaic = useCornea((s) => s.mosaic);
   const setCameraOn = useCornea((s) => s.setCameraOn);
-  const setDemoWorld = useCornea((s) => s.setDemoWorld);
   const live = useLiveFeed();
   const liveSrc = liveSourceReady(live);
   const [hover, setHover] = useState(false);
@@ -204,7 +198,6 @@ export function SightView() {
     compare,
     mosaic,
     live: liveSrc,
-    demo: null,
   });
   frame.current = {
     params,
@@ -212,16 +205,11 @@ export function SightView() {
     compare,
     mosaic,
     live: liveSrc,
-    demo: demoWorld ? imgRef.current : null,
   };
 
   useEffect(() => {
     setCameraOn(live.status === "live", live.error);
   }, [live.status, live.error, setCameraOn]);
-
-  useEffect(() => {
-    if (live.status === "live") setDemoWorld(false);
-  }, [live.status, setDemoWorld]);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -235,22 +223,6 @@ export function SightView() {
     if (isEmbeddedFrame()) return;
     void startDeviceCamera("environment", { silent: true });
   }, []);
-
-  useEffect(() => {
-    if (!demoWorld) {
-      imgRef.current = null;
-      return;
-    }
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.src = WORLDS.find((w) => w.id === worldId)?.src ?? WORLDS[0].src;
-    img.onload = () => {
-      imgRef.current = img;
-    };
-    img.onerror = () => {
-      imgRef.current = makeFallbackWorld();
-    };
-  }, [worldId, demoWorld]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -285,7 +257,6 @@ export function SightView() {
     const pickSource = (): HTMLCanvasElement | HTMLImageElement | HTMLVideoElement => {
       const state = frame.current;
       if (state.live) return state.live;
-      if (state.demo) return state.demo;
       return blank;
     };
 

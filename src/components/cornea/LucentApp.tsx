@@ -25,7 +25,7 @@ function Readout() {
         : "your photo"
     : live.eyeOpen
       ? "the eye window"
-      : "sample room";
+      : "no light";
   return (
     <dl className="flex flex-wrap justify-end gap-x-5 gap-y-1 font-mono text-xs tabular text-muted">
       <div className="hidden sm:block">

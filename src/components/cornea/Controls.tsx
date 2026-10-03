@@ -1,6 +1,6 @@
 import { Camera, ImageIcon, Layers, Monitor, SplitSquareHorizontal } from "lucide-react";
 import { useRef } from "react";
-import { LAYERS, PATHOLOGY, WORLDS, formatDiopter, formatMm, type PathologyId } from "@/lib/cornea/optics";
+import { LAYERS, PATHOLOGY, formatDiopter, formatMm, type PathologyId } from "@/lib/cornea/optics";
 import {
   onSightFileInput,
   startDeviceCamera,
@@ -63,9 +63,6 @@ export function Controls() {
   const setParam = useCornea((s) => s.setParam);
   const pathology = useCornea((s) => s.pathology);
   const applyPathology = useCornea((s) => s.applyPathology);
-  const worldId = useCornea((s) => s.worldId);
-  const setWorld = useCornea((s) => s.setWorld);
-  const demoWorld = useCornea((s) => s.demoWorld);
   const live = useLiveFeed();
   const compare = useCornea((s) => s.compare);
   const setCompare = useCornea((s) => s.setCompare);
@@ -263,31 +260,6 @@ export function Controls() {
           </Button>
         </div>
         {live.error ? <p className="mt-2 text-xs text-muted">{live.error}</p> : null}
-
-        <p className="mt-4 mb-2 text-xs text-subtle">Sample light — replace anytime with a photo</p>
-          <div className="grid grid-cols-3 gap-2">
-            {WORLDS.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => {
-                  stopLiveFeed();
-                  setWorld(w.id);
-                }}
-                className={cn(
-                  "group overflow-hidden rounded-md text-left shadow-[var(--shadow-border)] transition-[box-shadow] duration-[var(--motion-quick)]",
-                  demoWorld && worldId === w.id && "shadow-[var(--shadow-border-hover)] ring-1 ring-accent/70",
-                )}
-              >
-                <img
-                  src={w.src}
-                  alt=""
-                  className="aspect-video w-full object-cover outline outline-1 -outline-offset-1 outline-fg/10"
-                />
-                <span className="block px-2 py-1.5 text-xs text-muted group-hover:text-fg">{w.label}</span>
-              </button>
-            ))}
-          </div>
 
         <h2 className="mt-5 mb-2 text-xs font-medium tracking-wide text-muted uppercase">Five layers</h2>
         <ul className="space-y-1">

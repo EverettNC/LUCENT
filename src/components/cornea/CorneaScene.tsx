@@ -3,7 +3,7 @@ import { Line, OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
 import { buildCorneaGeometry, buildCutFace } from "@/lib/cornea/geometry";
-import { traceMeridianRays, WORLDS } from "@/lib/cornea/optics";
+import { traceMeridianRays } from "@/lib/cornea/optics";
 import { makeSiliconTexture, makeTableTexture } from "@/lib/cornea/textures";
 import { useCornea, useCorneaParams, useOptics } from "@/lib/cornea/store";
 import { liveSourceReady, useLiveFeed } from "@/lib/cornea/live-feed";
@@ -44,10 +44,7 @@ function DarkEnv() {
 }
 
 function WorldField() {
-  const worldId = useCornea((s) => s.worldId);
-  const demoWorld = useCornea((s) => s.demoWorld);
   const live = useLiveFeed();
-  const src = WORLDS.find((w) => w.id === worldId)?.src ?? WORLDS[0].src;
   const [tex, setTex] = useState<THREE.Texture | null>(null);
 
   useFrame(() => {
@@ -79,25 +76,9 @@ function WorldField() {
         setTex(null);
       };
     }
-    if (!demoWorld) {
-      setTex(null);
-      return;
-    }
-    const loader = new THREE.TextureLoader();
-    let cancelled = false;
-    const texture = loader.load(src, () => {
-      if (cancelled) return;
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = 8;
-      texture.needsUpdate = true;
-      setTex(texture);
-    });
-    return () => {
-      cancelled = true;
-      texture.dispose();
-      setTex(null);
-    };
-  }, [live.status, live.kind, live.still, live.video, demoWorld, src]);
+    // No live light: nothing is shown. Lucent never invents a scene.
+    setTex(null);
+  }, [live.status, live.kind, live.still, live.video]);
 
   if (!tex) {
     return (
@@ -282,12 +263,11 @@ function Lights() {
 }
 
 function SceneBody() {
-  const worldId = useCornea((s) => s.worldId);
   return (
     <>
       <DarkEnv />
       <Lights />
-      <WorldField key={worldId} />
+      <WorldField />
       <CorneaOrgan />
       <Iris />
       <Rays />
