@@ -84,3 +84,12 @@ Voice_Creation_Center/express/express_index.json
 Voice_Creation_Center/packs/*/manifest.json
 
 
+
+# build output, never committed
+.vercel/
+.output/
+.nitro/
+dist/
+
+# Mac
+.DS_Store
