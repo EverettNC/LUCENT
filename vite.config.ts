@@ -11,11 +11,6 @@ export default defineConfig({
     port: 9797,
     strictPort: true,
   },
-  preview: {
-    host: "127.0.0.1",
-    port: 9796,
-    strictPort: true,
-  },
   resolve: { tsconfigPaths: true },
   plugins: [tailwindcss(), tanstackStart(), viteReact()],
 });
