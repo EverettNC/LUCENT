@@ -1,0 +1,70 @@
+#!/bin/zsh
+# Vendor Google's MediaPipe reader files into public/mediapipe so Lucent never
+# fetches them from the internet at runtime.
+#
+# Run once by hand when the @mediapipe/tasks-vision version changes. It needs
+# the network only while it runs. What it writes is committed to the repo.
+#
+#   WASM runtime  : copied from node_modules/@mediapipe/tasks-vision/wasm
+#                   (the npm package Google publishes, Apache-2.0)
+#   Models        : downloaded from Google's model bucket, version 1, float16
+#   LICENSE       : MediaPipe's Apache-2.0 text from google-ai-edge/mediapipe
+#
+# Pose is not vendored: it adds about 5.5 MB and a third model on every frame,
+# and Lucent's reader does not need the body yet.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PKG="$ROOT/node_modules/@mediapipe/tasks-vision"
+DEST="$ROOT/public/mediapipe"
+
+if [[ ! -f "$PKG/package.json" ]]; then
+  echo "node_modules/@mediapipe/tasks-vision is missing. Run npm ci first." >&2
+  exit 1
+fi
+VERSION="$(node -p "require('$PKG/package.json').version")"
+
+FACE_URL="https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+HAND_URL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+LICENSE_URL="https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/LICENSE"
+
+# Downloads land in a fresh empty folder first, then move into the repo.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+curl -fsSL "$FACE_URL" -o "$TMP/face_landmarker.task"
+curl -fsSL "$HAND_URL" -o "$TMP/hand_landmarker.task"
+curl -fsSL "$LICENSE_URL" -o "$TMP/LICENSE"
+
+rm -rf "$DEST"
+mkdir -p "$DEST/wasm" "$DEST/models"
+# The classic (non-module) loader and its no-SIMD twin. FilesetResolver picks
+# one by testing the browser for WebAssembly SIMD.
+for f in vision_wasm_internal.js vision_wasm_internal.wasm vision_wasm_nosimd_internal.js vision_wasm_nosimd_internal.wasm; do
+  cp "$PKG/wasm/$f" "$DEST/wasm/$f"
+done
+mv "$TMP/face_landmarker.task" "$TMP/hand_landmarker.task" "$DEST/models/"
+mv "$TMP/LICENSE" "$DEST/LICENSE"
+
+cat > "$DEST/NOTICE.md" <<EOF
+# MediaPipe files in Lucent
+
+These files are Google's, used unchanged under the Apache License 2.0 (see LICENSE in this folder).
+
+- wasm/ — from the npm package @mediapipe/tasks-vision $VERSION (author mediapipe@google.com, license Apache-2.0).
+- models/face_landmarker.task — $FACE_URL
+  Bundle: BlazeFace short-range face detector, Face Mesh V2 (478 landmarks), Blendshape V2 (52 scores).
+- models/hand_landmarker.task — $HAND_URL
+  Bundle: palm detector and hand landmark model (21 landmarks per hand).
+- LICENSE — $LICENSE_URL
+
+MediaPipe: https://github.com/google-ai-edge/mediapipe
+Model cards: https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker and .../hand_landmarker
+
+Lucent loads all of these from its own origin (/mediapipe/...). Nothing is fetched from Google at runtime.
+Re-create with: scripts/vendor-mediapipe.sh
+EOF
+
+( cd "$DEST" && shasum -a 256 wasm/* models/* LICENSE > SHA256SUMS )
+echo "Vendored @mediapipe/tasks-vision $VERSION into $DEST"
+cat "$DEST/SHA256SUMS"
+du -sh "$DEST"
