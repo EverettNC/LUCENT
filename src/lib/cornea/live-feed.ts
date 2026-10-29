@@ -31,6 +31,8 @@ interface Bag {
   pumpCanvas: HTMLCanvasElement | null;
   pumpRaf: number;
   eyeOpen: boolean;
+  /** Counts every new canvas or still frame, so a reader can skip a frame it has already read. */
+  frameSerial: number;
 }
 
 function bag(): Bag {
@@ -51,12 +53,14 @@ function bag(): Bag {
       pumpCanvas: null,
       pumpRaf: 0,
       eyeOpen: false,
+      frameSerial: 0,
     };
   }
   const current = g.__lucentSight;
   if (current.pumpCanvas === undefined) current.pumpCanvas = null;
   if (current.pumpRaf === undefined) current.pumpRaf = 0;
   if (current.eyeOpen === undefined) current.eyeOpen = false;
+  if (current.frameSerial === undefined) current.frameSerial = 0;
   return current;
 }
 
@@ -119,6 +123,7 @@ function ensurePumpCanvas() {
 function markLiveFromCanvas(canvas: HTMLCanvasElement) {
   const b = bag();
   b.stillEl = canvas;
+  b.frameSerial += 1;
   b.kind = "camera";
   b.error = null;
   if (b.status !== "live") {
@@ -217,6 +222,11 @@ export function getLiveSnap(): LiveSnap {
     embedded: isEmbeddedFrame(),
     eyeOpen: Boolean(b.eyeOpen && b.seeWin && !b.seeWin.closed),
   };
+}
+
+/** Rises by one for each new canvas or still frame (not for video, which has its own clock). */
+export function liveFrameSerial(): number {
+  return bag().frameSerial;
 }
 
 export function subscribeLive(fn: Listener) {
@@ -594,6 +604,7 @@ export async function attachLocalFile(file: File) {
       img.src = url;
     });
     b.stillEl = await rasterizeStill(img);
+    b.frameSerial += 1;
   } catch {
     b.status = "denied";
     b.kind = null;
