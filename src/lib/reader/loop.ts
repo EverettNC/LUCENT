@@ -1,0 +1,162 @@
+/**
+ * The reader's frame loop. Runs on requestAnimationFrame against the RAW
+ * live source (the frame before the cornea shader touches it). One frame is
+ * read at a time; while a read is running the browser does not queue more,
+ * so frames are dropped, never stacked up.
+ */
+import { getLiveSnap, liveFrameSerial, liveSourceReady } from "../cornea/live-feed.ts";
+import { eyeFromLive, postLucentHouse } from "../cornea/house-record.ts";
+import { openReader, type OpenResult, type ReaderEngine, type ReaderSource } from "./engine.ts";
+import { houseReading, unavailableHouseReading, type Reading } from "./reading.ts";
+import { useReader } from "./store.ts";
+import { BlinkLog, createThrottle, RateCounter, SampleSeries } from "./time.ts";
+
+/** Readings posted to the house record: at most four a second. */
+export const PUBLISH_INTERVAL_MS = 250;
+/** The on-screen numbers: at most ten updates a second. */
+const PANEL_INTERVAL_MS = 100;
+/** How long the mouth-openness series is kept for. */
+const MOUTH_WINDOW_MS = 10_000;
+
+let opening: Promise<OpenResult> | null = null;
+
+/** Load once; later toggles reuse the loaded reader. */
+function loadReader(): Promise<OpenResult> {
+  if (!opening) {
+    opening = openReader().then((r) => {
+      if (!r.available) opening = null; // a later toggle tries again
+      return r;
+    });
+  }
+  return opening;
+}
+
+export interface LoopHooks {
+  /** Called every animation frame with the raw source and the last reading. */
+  draw?: (source: ReaderSource | null, reading: Reading | null, engine: ReaderEngine | null) => void;
+}
+
+export function startReaderLoop(hooks: LoopHooks = {}): () => void {
+  const store = useReader.getState();
+  let stopped = false;
+  let raf = 0;
+  let engine: ReaderEngine | null = null;
+  let last: Reading | null = null;
+  let lastVideoTime = -1;
+  let lastSerial = -1;
+  let lastSource: ReaderSource | null = null;
+  let lastPublishedT = -Infinity;
+  const mouth = new SampleSeries(MOUTH_WINDOW_MS);
+  const blinks = new BlinkLog();
+  let rate = new RateCounter();
+  const publishGate = createThrottle(PUBLISH_INTERVAL_MS);
+  const idleGate = createThrottle(1000);
+  const panelGate = createThrottle(PANEL_INTERVAL_MS);
+
+  // The four eye fields are taken at the moment of posting, from the live
+  // feed itself, so a reading never rides with a stale "seeing".
+  const publish = (reading: ReturnType<typeof houseReading>) => {
+    const optics = useReader.getState().optics;
+    if (!optics) return;
+    const snap = getLiveSnap();
+    postLucentHouse(eyeFromLive({ status: snap.status, kind: snap.kind, ...optics }), reading);
+  };
+
+  store.report({ status: "loading", reason: "loading the reader from this machine", latest: null, house: null, fps: 0 });
+
+  void loadReader().then((result) => {
+    if (stopped) return;
+    if (!result.available) {
+      const house = unavailableHouseReading(result.reason, Date.now());
+      useReader.getState().report({ status: "unavailable", reason: result.reason, house });
+      publish(house);
+      return;
+    }
+    engine = result.engine;
+    raf = requestAnimationFrame(tick);
+  });
+
+  function tick() {
+    if (stopped || !engine) return;
+    const now = performance.now();
+    const source = liveSourceReady(getLiveSnap());
+
+    if (!source) {
+      if (lastSource) rate = new RateCounter();
+      lastSource = null;
+      if (idleGate(now)) {
+        const reason = "no light: nothing live to read (camera, screen, photo or video)";
+        const house = unavailableHouseReading(reason, Date.now());
+        useReader.getState().report({ status: "waiting", reason, house, fps: rate.rate(now) });
+        publish(house);
+      }
+      hooks.draw?.(null, null, engine);
+      raf = requestAnimationFrame(tick);
+      return;
+    }
+
+    // Only read a frame that is new: a video's clock moved, or a canvas/still was replaced.
+    let fresh: boolean;
+    if (source instanceof HTMLVideoElement) {
+      fresh = source !== lastSource || source.currentTime !== lastVideoTime;
+      lastVideoTime = source.currentTime;
+    } else {
+      const serial = liveFrameSerial();
+      fresh = source !== lastSource || serial !== lastSerial;
+      lastSerial = serial;
+    }
+    if (source !== lastSource) {
+      mouth.clear();
+      blinks.clear();
+      rate = new RateCounter();
+    }
+    lastSource = source;
+
+    if (fresh) {
+      try {
+        last = engine.read(source, Date.now());
+      } catch (err) {
+        const reason = `reading failed: ${err instanceof Error ? err.message : String(err)}`;
+        const house = unavailableHouseReading(reason, Date.now());
+        useReader.getState().report({ status: "error", reason, house, latest: null });
+        publish(house);
+        stopped = true;
+        return;
+      }
+      rate.tick(now);
+      const face = last.faces[0];
+      if (face && face.mouth.open !== null) mouth.push(last.t, face.mouth.open);
+      blinks.update(last.t, face ? face.iris.closed : null);
+    }
+
+    hooks.draw?.(source, last, engine);
+
+    if (last && fresh) {
+      const fps = rate.rate(now);
+      const shouldPublish = publishGate(now);
+      const shouldPanel = panelGate(now);
+      if (shouldPublish || shouldPanel) {
+        const house = houseReading(last, {
+          fps,
+          mouthSeries: mouth.since(lastPublishedT),
+          blinks: { perMinute: blinks.perMinute(), recent: blinks.recent() },
+        });
+        if (shouldPublish) {
+          publish(house);
+          lastPublishedT = last.t;
+        }
+        if (shouldPanel) {
+          useReader.getState().report({ status: "reading", reason: null, latest: last, house, fps });
+        }
+      }
+    } else if (panelGate(now)) {
+      useReader.getState().report({ fps: rate.rate(now) });
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(raf);
+  };
+}
