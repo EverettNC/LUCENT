@@ -11,6 +11,7 @@ export const READER_FILES = {
   wasmBinary: "wasm/vision_wasm_internal.wasm",
   faceModel: "models/face_landmarker.task",
   handModel: "models/hand_landmarker.task",
+  poseModel: "models/pose_landmarker_lite.task",
 } as const;
 
 export type ReaderFileKey = keyof typeof READER_FILES;

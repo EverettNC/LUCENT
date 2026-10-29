@@ -13,7 +13,7 @@
  * It never says what a movement means. A meaning is learned for one client by
  * the being that serves them; no meaning is built in here.
  */
-import type { Landmark } from "./reading.ts";
+import type { Landmark, Reading } from "./reading.ts";
 
 // ---------------------------------------------------------------------------
 // The thresholds. Each is a chosen starting value, not fitted to anyone, and
@@ -176,13 +176,15 @@ export function localStamp(t: number): LocalStamp {
 // ---------------------------------------------------------------------------
 
 /**
- * The parts the reader follows. Hands are named by the hand model's own
- * Left/Right label (see HandReading.modelHandedness): on a raw, unmirrored
- * frame that label names the person's other hand.
+ * The parts the reader follows. Hands are named by the side of the raw image
+ * they are on, as the eyes are (image_left is the one nearer the image's left
+ * edge). On a raw front camera the image-left hand is the person's own right.
+ * The hand model's Left/Right label is not used for this: it assumes a
+ * mirrored picture, and it can give two hands the same label.
  */
-export type PartId = "head" | "jaw" | "hand_model_left" | "hand_model_right" | "shoulders";
+export type PartId = "head" | "jaw" | "hand_image_left" | "hand_image_right" | "shoulders";
 
-export const PART_IDS: readonly PartId[] = ["head", "jaw", "hand_model_left", "hand_model_right", "shoulders"];
+export const PART_IDS: readonly PartId[] = ["head", "jaw", "hand_image_left", "hand_image_right", "shoulders"];
 
 /** Face Mesh points that move with the whole head: nose tip, forehead top, chin, the two sides of the face. */
 export const HEAD_POINTS = [1, 10, 152, 234, 454] as const;
@@ -257,6 +259,52 @@ export function partMovement(prev: PartShape, curr: PartShape): number {
   let total = 0;
   for (let i = 0; i < n; i++) total += dist(prev.points[i], curr.points[i]);
   return total / n / curr.size;
+}
+
+/**
+ * Which side of the image each hand is on, by its wrist. Two hands: the one
+ * whose wrist is nearer the image's left edge is image_left. One hand: the
+ * side of the body's midline it is on (the nose tip when a face is read, else
+ * the middle of the shoulders, else the middle of the frame). A third hand,
+ * if the model ever gives one, is left out.
+ */
+export function handSides(
+  hands: readonly { landmarks: Landmark[] }[],
+  midlineX: number,
+): { left: Landmark[] | null; right: Landmark[] | null } {
+  const withWrist = hands.filter((x) => x.landmarks[0]).map((x) => ({ pts: x.landmarks, x: x.landmarks[0][0] }));
+  if (withWrist.length === 0) return { left: null, right: null };
+  if (withWrist.length === 1) {
+    const only = withWrist[0];
+    return only.x < midlineX ? { left: only.pts, right: null } : { left: null, right: only.pts };
+  }
+  const [a, b] = withWrist.slice(0, 2).sort((p, q) => p.x - q.x);
+  return { left: a.pts, right: b.pts };
+}
+
+/**
+ * The parts one read frame shows. The first face gives the head and jaw, the
+ * first body gives the shoulders, and the hands go by image side (handSides).
+ */
+export function partsFromReading(r: Reading): FrameParts {
+  const w = r.frameW;
+  const h = r.frameH;
+  const face = r.faces[0];
+  const body = r.bodies[0];
+  const shoulders = body ? shoulderShape(body.landmarks, body.visibility, w, h) : null;
+  const midlineX = face?.landmarks[JAW_POINTS.noseTip]
+    ? face.landmarks[JAW_POINTS.noseTip][0]
+    : body && shoulders
+      ? (body.landmarks[11][0] + body.landmarks[12][0]) / 2
+      : 0.5;
+  const sides = handSides(r.hands, midlineX);
+  return {
+    head: face ? headShape(face.landmarks, w, h) : null,
+    jaw: face ? jawShape(face.landmarks, w, h) : null,
+    hand_image_left: sides.left ? handShape(sides.left, w, h) : null,
+    hand_image_right: sides.right ? handShape(sides.right, w, h) : null,
+    shoulders,
+  };
 }
 
 // ---------------------------------------------------------------------------

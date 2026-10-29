@@ -10,6 +10,7 @@ import { openReader, type OpenResult, type ReaderEngine, type ReaderSource } fro
 import { houseReading, unavailableHouseReading, type Reading } from "./reading.ts";
 import { useReader } from "./store.ts";
 import { BlinkLog, createThrottle, RateCounter, SampleSeries } from "./time.ts";
+import { partsFromReading, RhythmTracker } from "./rhythm.ts";
 
 /** Readings posted to the house record: at most four a second. */
 export const PUBLISH_INTERVAL_MS = 250;
@@ -19,6 +20,41 @@ const PANEL_INTERVAL_MS = 100;
 const MOUTH_WINDOW_MS = 10_000;
 
 let opening: Promise<OpenResult> | null = null;
+
+/**
+ * Counts the frames a video element actually presents, through
+ * requestVideoFrameCallback. A live camera's currentTime moves on every
+ * animation frame, not only when a new camera frame arrives, so it cannot say
+ * whether the picture changed; read twice, one camera frame would look like
+ * a stop followed by a jump, and the rhythm math would see beats that are not
+ * there. Where the browser has no requestVideoFrameCallback the counter is
+ * null and the loop says so in the reading's reason.
+ */
+function presentedFrameCounter(video: HTMLVideoElement): { count: () => number; stop: () => void } | null {
+  type Rvfc = (cb: () => void) => number;
+  const v = video as HTMLVideoElement & { requestVideoFrameCallback?: Rvfc; cancelVideoFrameCallback?: (h: number) => void };
+  if (typeof v.requestVideoFrameCallback !== "function") return null;
+  let n = 0;
+  let handle = 0;
+  let stopped = false;
+  const onFrame = () => {
+    if (stopped) return;
+    n += 1;
+    handle = v.requestVideoFrameCallback!(onFrame);
+  };
+  handle = v.requestVideoFrameCallback(onFrame);
+  return {
+    count: () => n,
+    stop: () => {
+      stopped = true;
+      v.cancelVideoFrameCallback?.(handle);
+    },
+  };
+}
+
+/** Said beside a reading when a video's new frames cannot be told from repeats. */
+export const NO_FRAME_CALLBACK =
+  "this browser has no requestVideoFrameCallback, so a repeated video frame may be read twice";
 
 /** Load once; later toggles reuse the loaded reader. */
 function loadReader(): Promise<OpenResult> {
@@ -43,11 +79,14 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
   let engine: ReaderEngine | null = null;
   let last: Reading | null = null;
   let lastVideoTime = -1;
+  let frames: ReturnType<typeof presentedFrameCounter> = null;
+  let lastPresented = -1;
   let lastSerial = -1;
   let lastSource: ReaderSource | null = null;
   let lastPublishedT = -Infinity;
   const mouth = new SampleSeries(MOUTH_WINDOW_MS);
   const blinks = new BlinkLog();
+  const rhythm = new RhythmTracker();
   let rate = new RateCounter();
   const publishGate = createThrottle(PUBLISH_INTERVAL_MS);
   const idleGate = createThrottle(1000);
@@ -95,12 +134,25 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
       return;
     }
 
-    // Only read a frame that is new: a video's clock moved, or a canvas/still was replaced.
+    // Only read a frame that is new: the video presented a new frame, or a canvas/still was replaced.
     let fresh: boolean;
     if (source instanceof HTMLVideoElement) {
-      fresh = source !== lastSource || source.currentTime !== lastVideoTime;
-      lastVideoTime = source.currentTime;
+      if (source !== lastSource) {
+        frames?.stop();
+        frames = presentedFrameCounter(source);
+        lastPresented = -1;
+      }
+      if (frames) {
+        const presented = frames.count();
+        fresh = presented !== lastPresented;
+        lastPresented = presented;
+      } else {
+        fresh = source !== lastSource || source.currentTime !== lastVideoTime;
+        lastVideoTime = source.currentTime;
+      }
     } else {
+      frames?.stop();
+      frames = null;
       const serial = liveFrameSerial();
       fresh = source !== lastSource || serial !== lastSerial;
       lastSerial = serial;
@@ -108,6 +160,7 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
     if (source !== lastSource) {
       mouth.clear();
       blinks.clear();
+      rhythm.clear();
       rate = new RateCounter();
     }
     lastSource = source;
@@ -127,6 +180,7 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
       const face = last.faces[0];
       if (face && face.mouth.open !== null) mouth.push(last.t, face.mouth.open);
       blinks.update(last.t, face ? face.iris.closed : null);
+      rhythm.update(last.t, partsFromReading(last));
     }
 
     hooks.draw?.(source, last, engine);
@@ -140,7 +194,11 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
           fps,
           mouthSeries: mouth.since(lastPublishedT),
           blinks: { perMinute: blinks.perMinute(), recent: blinks.recent() },
+          rhythm: { parts: rhythm.parts(), events: rhythm.recent() },
         });
+        if (source instanceof HTMLVideoElement && !frames) {
+          house.reason = [house.reason, NO_FRAME_CALLBACK].filter(Boolean).join("; ");
+        }
         if (shouldPublish) {
           publish(house);
           lastPublishedT = last.t;
@@ -157,6 +215,7 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
 
   return () => {
     stopped = true;
+    frames?.stop();
     cancelAnimationFrame(raf);
   };
 }

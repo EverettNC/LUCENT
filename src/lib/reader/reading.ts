@@ -6,6 +6,7 @@
 import type { BlendshapeGaze, HeadPose, IrisReading, MatrixLayout, MouthReading } from "./geometry.ts";
 import { LIP_INDICES } from "./geometry.ts";
 import type { BlinkEvent, Sample } from "./time.ts";
+import { localStamp, type LocalStamp, type PartRhythm, type RhythmEvent } from "./rhythm.ts";
 
 /** [x, y, z] normalized to the frame, as MediaPipe gives them. */
 export type Landmark = [number, number, number];
@@ -43,6 +44,13 @@ export interface HandReading {
   landmarks: Landmark[];
 }
 
+export interface BodyReading {
+  /** 33 pose landmarks. */
+  landmarks: Landmark[];
+  /** The pose model's visibility score for each landmark, 0 to 1. */
+  visibility: number[];
+}
+
 export interface Reading {
   /** Wall-clock time of the frame, epoch ms. */
   t: number;
@@ -50,10 +58,13 @@ export interface Reading {
   frameH: number;
   faces: FaceReading[];
   hands: HandReading[];
-  /** Time spent inside MediaPipe for this frame, ms. */
+  /** At most one body, from the lite pose model. */
+  bodies: BodyReading[];
+  /** Time spent inside MediaPipe for this frame (all three models), ms. */
   ms: number;
   face: PartStatus;
   handsPart: PartStatus;
+  posePart: PartStatus;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,14 +106,52 @@ export interface HouseReading {
   fps: number;
   ms: number | null;
   /** Which MediaPipe delegate ran each part: "GPU", "CPU", or null when not loaded. */
-  delegate: { face: "GPU" | "CPU" | null; hands: "GPU" | "CPU" | null };
+  delegate: { face: "GPU" | "CPU" | null; hands: "GPU" | "CPU" | null; pose: "GPU" | "CPU" | null };
+  /** The frame's time on this machine's own clock: date, time of day, weekday, zone. */
+  local: LocalStamp;
   faces: number;
   face: HouseFace[];
   hands: number;
   hand: { modelHandedness: string | null; landmarks: Landmark[] }[];
+  bodies: number;
+  /** 33 pose landmarks and their visibility scores. */
+  body: { landmarks: Landmark[]; visibility: number[] }[];
+  /**
+   * Which part repeats a movement, how fast and how steadily (rhythm.ts),
+   * and the rhythms that began or ended lately, each stamped with its local
+   * time. What a rhythm means is never said here.
+   */
+  rhythm: { parts: HouseRhythmPart[]; events: RhythmEvent[] };
   /** First face's mouth openness samples since the previous post, [t, open]. */
   mouthSeries: Sample[];
   blinks: { perMinute: number; recent: BlinkEvent[] };
+}
+
+export interface HouseRhythmPart {
+  part: PartRhythm["part"];
+  samples: number;
+  movement: number | null;
+  repeating: boolean;
+  peaksPerSecond: number | null;
+  steadiness: number | null;
+  peaks: number | null;
+}
+
+function houseRhythmPart(p: PartRhythm): HouseRhythmPart {
+  const r = p.repetition;
+  return {
+    part: p.part,
+    samples: p.samples,
+    movement: round(p.movement),
+    repeating: r !== null,
+    peaksPerSecond: r ? round(r.peaksPerSecond, 3) : null,
+    steadiness: r ? round(r.steadiness, 3) : null,
+    peaks: r ? r.peaks : null,
+  };
+}
+
+function houseRhythmEvent(e: RhythmEvent): RhythmEvent {
+  return { ...e, peaksPerSecond: round(e.peaksPerSecond, 3)!, steadiness: round(e.steadiness, 3)! };
 }
 
 const roundLm = (p: Landmark): Landmark => [round(p[0])!, round(p[1])!, round(p[2])!];
@@ -135,20 +184,29 @@ function houseFace(f: FaceReading): HouseFace {
 /** The reading as the house record carries it. */
 export function houseReading(
   r: Reading,
-  extra: { fps: number; mouthSeries: Sample[]; blinks: { perMinute: number; recent: BlinkEvent[] } },
+  extra: {
+    fps: number;
+    mouthSeries: Sample[];
+    blinks: { perMinute: number; recent: BlinkEvent[] };
+    rhythm: { parts: PartRhythm[]; events: RhythmEvent[] };
+  },
 ): HouseReading {
-  const reasons = [r.face, r.handsPart].filter((p) => !p.available).map((p) => p.reason);
+  const reasons = [r.face, r.handsPart, r.posePart].filter((p) => !p.available).map((p) => p.reason);
   return {
-    available: r.face.available || r.handsPart.available,
+    available: r.face.available || r.handsPart.available || r.posePart.available,
     reason: reasons.length ? reasons.join("; ") : null,
     t: r.t,
     fps: extra.fps,
     ms: round(r.ms, 2),
-    delegate: { face: r.face.delegate, hands: r.handsPart.delegate },
+    delegate: { face: r.face.delegate, hands: r.handsPart.delegate, pose: r.posePart.delegate },
+    local: localStamp(r.t),
     faces: r.faces.length,
     face: r.faces.map(houseFace),
     hands: r.hands.length,
     hand: r.hands.map((h) => ({ modelHandedness: h.modelHandedness, landmarks: h.landmarks.map(roundLm) })),
+    bodies: r.bodies.length,
+    body: r.bodies.map((b) => ({ landmarks: b.landmarks.map(roundLm), visibility: b.visibility.map((v) => round(v, 3)!) })),
+    rhythm: { parts: extra.rhythm.parts.map(houseRhythmPart), events: extra.rhythm.events.map(houseRhythmEvent) },
     mouthSeries: extra.mouthSeries.map(([t, v]) => [t, round(v)!] as Sample),
     blinks: { perMinute: round(extra.blinks.perMinute, 2)!, recent: extra.blinks.recent },
   };
@@ -162,11 +220,15 @@ export function unavailableHouseReading(reason: string, t: number): HouseReading
     t,
     fps: 0,
     ms: null,
-    delegate: { face: null, hands: null },
+    delegate: { face: null, hands: null, pose: null },
+    local: localStamp(t),
     faces: 0,
     face: [],
     hands: 0,
     hand: [],
+    bodies: 0,
+    body: [],
+    rhythm: { parts: [], events: [] },
     mouthSeries: [],
     blinks: { perMinute: 0, recent: [] },
   };

@@ -2,10 +2,12 @@
  * Lucent keeps the light of the house for MEMORY's fifth stream.
  * A stock world is not the house. Seeing means a live feed.
  *
- * The message keeps its first shape: { source, t, lucent } with the four eye
- * fields unchanged. When the reader is on, the same message also carries
- * `reading`: what the reader measured in the frame (geometry and movement
- * only, never a named feeling).
+ * The eye message keeps its first shape: { source, t, lucent } with the four
+ * eye fields unchanged, so MEMORY reads it as before. When the reader is on
+ * it posts messages of kind "reading": the same four eye fields, plus
+ * `reading`, what the reader measured in the frame (geometry, movement and
+ * rhythm, each stamped with local time; never a named feeling and never a
+ * meaning).
  */
 import type { HouseReading } from "../reader/reading.ts";
 
@@ -20,6 +22,8 @@ export type LucentEye = {
 
 export type LucentHouseMessage = {
   source: "lucent";
+  /** Present on reader messages only. The eye heartbeat carries no kind, as before. */
+  kind?: "reading";
   t: number;
   lucent: LucentEye;
   reading?: HouseReading;
@@ -47,7 +51,7 @@ export function houseMessage(eye: LucentEye, reading?: HouseReading, t: number =
     transmission: eye.transmission,
     focused: eye.focused,
   };
-  return reading ? { source: "lucent", t, lucent, reading } : { source: "lucent", t, lucent };
+  return reading ? { source: "lucent", kind: "reading", t, lucent, reading } : { source: "lucent", t, lucent };
 }
 
 /**

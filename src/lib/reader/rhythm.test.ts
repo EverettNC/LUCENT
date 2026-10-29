@@ -4,6 +4,7 @@ import type { Landmark } from "./reading.ts";
 import {
   findRepetition,
   handShape,
+  handSides,
   headShape,
   jawShape,
   localStamp,
@@ -134,7 +135,7 @@ describe("part shapes and movement", () => {
 });
 
 describe("rhythm per part", () => {
-  /** Frames at 30 a second: the head holds still, the model-right hand moves up and down `hz` times a second. */
+  /** Frames at 30 a second: the head holds still, the image-right hand moves up and down `hz` times a second. */
   function frames(seconds: number, hz: number, start = 0) {
     const out: { t: number; parts: FrameParts }[] = [];
     for (let i = 0; i < seconds * 30; i++) {
@@ -145,7 +146,7 @@ describe("rhythm per part", () => {
         parts: {
           head: headShape(face(), W, H),
           jaw: jawShape(face(), W, H),
-          hand_model_right: handShape(hand(0.3, y), W, H),
+          hand_image_right: handShape(hand(0.3, y), W, H),
         },
       });
     }
@@ -156,15 +157,15 @@ describe("rhythm per part", () => {
     const r = new RhythmTracker();
     const began: string[] = [];
     for (const f of frames(5, 1.4)) began.push(...r.update(f.t, f.parts).began.map((e) => e.part));
-    assert.deepEqual(began, ["hand_model_right"]);
+    assert.deepEqual(began, ["hand_image_right"]);
     const parts = Object.fromEntries(r.parts().map((p) => [p.part, p]));
-    assert.ok(parts.hand_model_right.repetition);
+    assert.ok(parts.hand_image_right.repetition);
     // Up and down 1.4 times a second: two movement peaks per up-and-down, 2.8 a second.
-    assert.ok(Math.abs(parts.hand_model_right.repetition!.peaksPerSecond - 2.8) < 0.3, String(parts.hand_model_right.repetition!.peaksPerSecond));
-    assert.ok(parts.hand_model_right.repetition!.steadiness > 0.7);
+    assert.ok(Math.abs(parts.hand_image_right.repetition!.peaksPerSecond - 2.8) < 0.3, String(parts.hand_image_right.repetition!.peaksPerSecond));
+    assert.ok(parts.hand_image_right.repetition!.steadiness > 0.7);
     assert.equal(parts.head.repetition, null);
     assert.equal(parts.jaw.repetition, null);
-    assert.equal(parts.hand_model_left.samples, 0);
+    assert.equal(parts.hand_image_left.samples, 0);
     assert.equal(parts.shoulders.samples, 0);
   });
 
@@ -172,7 +173,7 @@ describe("rhythm per part", () => {
     const r = new RhythmTracker();
     const t0 = new Date(2026, 9, 27, 14, 30, 0).getTime(); // a Tuesday, 2:30 pm on this machine's clock
     for (const f of frames(5, 1.4, t0)) r.update(f.t, f.parts);
-    const open = r.recent().find((e) => e.part === "hand_model_right");
+    const open = r.recent().find((e) => e.part === "hand_image_right");
     assert.ok(open);
     assert.equal(open.end, null);
     assert.equal(open.startLocal.weekday, "Tuesday");
@@ -184,9 +185,9 @@ describe("rhythm per part", () => {
     const tGone = t0 + 5000 + MAX_GAP_MS + 100;
     const { ended } = r.update(tGone, { head: headShape(face(), W, H) });
     assert.equal(ended.length, 1);
-    assert.equal(ended[0].part, "hand_model_right");
+    assert.equal(ended[0].part, "hand_image_right");
     assert.equal(ended[0].end, tGone);
-    assert.equal(r.parts().find((p) => p.part === "hand_model_right")!.samples, 0, "history starts over after the gap");
+    assert.equal(r.parts().find((p) => p.part === "hand_image_right")!.samples, 0, "history starts over after the gap");
   });
 
   it("says nothing about what a movement means", () => {
@@ -196,6 +197,22 @@ describe("rhythm per part", () => {
     for (const word of ["tic", "stim", "stress", "happy", "sad", "angry", "fear", "thirst", "hungry", "sugar", "means", "meaning"]) {
       assert.ok(!new RegExp(`\\b${word}\\b`).test(text), `no "${word}" in a rhythm reading`);
     }
+  });
+});
+
+describe("which side a hand is on", () => {
+  const at = (x: number) => ({ landmarks: hand(x, 0.6) });
+  it("puts the hand nearer the image's left edge on the left when there are two", () => {
+    const s = handSides([at(0.7), at(0.2)], 0.5);
+    assert.equal(s.left![0][0], 0.2);
+    assert.equal(s.right![0][0], 0.7);
+  });
+  it("puts a single hand on the side of the midline it is on", () => {
+    assert.equal(handSides([at(0.3)], 0.5).right, null);
+    assert.equal(handSides([at(0.3)], 0.2).left, null);
+  });
+  it("reads no hand as no hand", () => {
+    assert.deepEqual(handSides([], 0.5), { left: null, right: null });
   });
 });
 

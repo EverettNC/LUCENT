@@ -1,15 +1,15 @@
 /**
- * Lucent's reader engine: Google's MediaPipe face and hand landmarkers,
+ * Lucent's reader engine: Google's MediaPipe face, hand and pose landmarkers,
  * loaded from Lucent's own origin and run in VIDEO mode on the raw frame.
  *
  * openReader() never pretends. If the runtime or a model is not there, the
  * part says available: false with the real reason, and no reading is made up
  * for it.
  */
-import type { FaceLandmarker, HandLandmarker, NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type { FaceLandmarker, HandLandmarker, NormalizedLandmark, PoseLandmarker } from "@mediapipe/tasks-vision";
 import { checkReaderFiles, READER_BASE, READER_FILES } from "./assets.ts";
 import { gazeFromBlendshapes, irisFromLandmarks, mouthFromLandmarks, poseFromMatrix } from "./geometry.ts";
-import type { FaceReading, HandReading, Landmark, PartStatus, Reading } from "./reading.ts";
+import type { BodyReading, FaceReading, HandReading, Landmark, PartStatus, Reading } from "./reading.ts";
 
 export type ReaderSource = HTMLVideoElement | HTMLCanvasElement | HTMLImageElement;
 
@@ -24,11 +24,13 @@ export interface ReaderConnections {
   leftIris: Edge[];
   rightIris: Edge[];
   hand: Edge[];
+  pose: Edge[];
 }
 
 export interface ReaderEngine {
   face: PartStatus;
   hands: PartStatus;
+  pose: PartStatus;
   connections: ReaderConnections;
   read(source: ReaderSource, wallClockMs: number): Reading;
   close(): void;
@@ -61,8 +63,9 @@ export async function openReader(base: string = READER_BASE): Promise<OpenResult
   if (!runtime.available) return { available: false, reason: runtime.reason };
   const faceFile = await checkReaderFiles(base, ["faceModel"]);
   const handFile = await checkReaderFiles(base, ["handModel"]);
-  if (!faceFile.available && !handFile.available) {
-    return { available: false, reason: [faceFile.reason, handFile.reason].join("; ") };
+  const poseFile = await checkReaderFiles(base, ["poseModel"]);
+  if (!faceFile.available && !handFile.available && !poseFile.available) {
+    return { available: false, reason: [faceFile.reason, handFile.reason, poseFile.reason].join("; ") };
   }
 
   let vision: typeof import("@mediapipe/tasks-vision");
@@ -124,8 +127,27 @@ export async function openReader(base: string = READER_BASE): Promise<OpenResult
     handStatus = { available: false, reason: handFile.reason, delegate: null };
   }
 
-  if (!face && !hands) {
-    return { available: false, reason: [faceStatus.reason, handStatus.reason].filter(Boolean).join("; ") };
+  let pose: PoseLandmarker | null = null;
+  let poseStatus: PartStatus = NOT_LOADED;
+  if (poseFile.available) {
+    const made = await withDelegate((delegate) =>
+      vision.PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: `${base}/${READER_FILES.poseModel}`, delegate },
+        runningMode: "VIDEO",
+        numPoses: 1,
+      }),
+    );
+    pose = made.task;
+    poseStatus = made.status;
+  } else {
+    poseStatus = { available: false, reason: poseFile.reason, delegate: null };
+  }
+
+  if (!face && !hands && !pose) {
+    return {
+      available: false,
+      reason: [faceStatus.reason, handStatus.reason, poseStatus.reason].filter(Boolean).join("; "),
+    };
   }
 
   const F = vision.FaceLandmarker;
@@ -138,6 +160,7 @@ export async function openReader(base: string = READER_BASE): Promise<OpenResult
     leftIris: edges(F.FACE_LANDMARKS_LEFT_IRIS),
     rightIris: edges(F.FACE_LANDMARKS_RIGHT_IRIS),
     hand: edges(vision.HandLandmarker.HAND_CONNECTIONS),
+    pose: edges(vision.PoseLandmarker.POSE_CONNECTIONS),
   };
 
   // MediaPipe's VIDEO mode needs strictly increasing timestamps per task.
@@ -146,6 +169,7 @@ export async function openReader(base: string = READER_BASE): Promise<OpenResult
   const engine: ReaderEngine = {
     face: faceStatus,
     hands: handStatus,
+    pose: poseStatus,
     connections,
     read(source, wallClockMs) {
       const { w, h } = frameSize(source);
@@ -155,6 +179,7 @@ export async function openReader(base: string = READER_BASE): Promise<OpenResult
       const t0 = performance.now();
       const fr = face ? face.detectForVideo(source, ts) : null;
       const hr = hands ? hands.detectForVideo(source, ts) : null;
+      const pr = pose ? pose.detectForVideo(source, ts) : null;
       const ms = performance.now() - t0;
 
       const faces: FaceReading[] = (fr?.faceLandmarks ?? []).map((pts, i) => {
@@ -181,11 +206,27 @@ export async function openReader(base: string = READER_BASE): Promise<OpenResult
           landmarks: pts.map(toLm),
         };
       });
-      return { t: wallClockMs, frameW: w, frameH: h, faces, hands: handList, ms, face: faceStatus, handsPart: handStatus };
+      const bodies: BodyReading[] = (pr?.landmarks ?? []).map((pts) => ({
+        landmarks: pts.map(toLm),
+        visibility: pts.map((p) => (Number.isFinite(p.visibility) ? p.visibility : 0)),
+      }));
+      return {
+        t: wallClockMs,
+        frameW: w,
+        frameH: h,
+        faces,
+        hands: handList,
+        bodies,
+        ms,
+        face: faceStatus,
+        handsPart: handStatus,
+        posePart: poseStatus,
+      };
     },
     close() {
       face?.close();
       hands?.close();
+      pose?.close();
     },
   };
   return { available: true, engine };

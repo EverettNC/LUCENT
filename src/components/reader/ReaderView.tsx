@@ -6,7 +6,8 @@ import { useReader } from "@/lib/reader/store";
 
 /**
  * The RAW frame (before the cornea) with what the reader found drawn on it:
- * the face mesh, eyes, irises, lips, the gaze direction and the hand points.
+ * the face mesh, eyes, irises, lips, the gaze direction, the hand points and
+ * the body's pose points the model rates visible.
  */
 function useOverlay(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
   useEffect(() => {
@@ -90,6 +91,11 @@ function useOverlay(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
           ctx.fill();
         }
       }
+      for (const body of reading.bodies) {
+        // Only the points the pose model rates visible above 0.5 (PhotoTruth V9.3's rule).
+        const shown = body.landmarks.map((p, i) => ((body.visibility[i] ?? 0) > 0.5 ? p : undefined));
+        lines(shown as [number, number, number][], c.pose, "rgba(236,236,236,0.55)", 1.5);
+      }
       for (const hand of reading.hands) {
         lines(hand.landmarks, c.hand, accent, 1.5);
         ctx.fillStyle = fg;
@@ -149,10 +155,38 @@ function Numbers() {
         {reason ? <p className="text-fg">{reason}</p> : null}
         <Row k="fps read" v={String(fps)} />
         <Row k="ms / frame" v={fmt(latest?.ms, 1)} />
-        <Row k="delegate" v={`${latest?.face.delegate ?? "—"} / ${latest?.handsPart.delegate ?? "—"}`} />
+        <Row
+          k="delegate f/h/p"
+          v={`${latest?.face.delegate ?? "—"} / ${latest?.handsPart.delegate ?? "—"} / ${latest?.posePart.delegate ?? "—"}`}
+        />
         <Row k="faces" v={latest ? String(latest.faces.length) : "—"} />
         <Row k="hands" v={latest ? latest.hands.map((h) => h.modelHandedness ?? "?").join(" ") || "0" : "—"} />
+        <Row k="bodies" v={latest ? String(latest.bodies.length) : "—"} />
       </dl>
+      {house && house.rhythm.parts.length ? (
+        <dl className="mt-2 space-y-0.5 border-t border-border pt-2">
+          <dt className="text-subtle">rhythm (peaks/s · steadiness)</dt>
+          {house.rhythm.parts.map((p) => (
+            <Row
+              key={p.part}
+              k={p.part}
+              v={
+                p.repeating
+                  ? `${fmt(p.peaksPerSecond)}/s · ${fmt(p.steadiness)}`
+                  : p.samples < 60
+                    ? `${p.samples} samples`
+                    : "no repeat"
+              }
+            />
+          ))}
+          {house.rhythm.events.slice(-3).map((e) => (
+            <p key={`${e.part}-${e.start}`} className="text-fg">
+              {e.part} {e.startLocal.weekday} {e.startLocal.time}
+              {e.end === null ? " · now" : ` · ${(e.durationMs / 1000).toFixed(1)} s`}
+            </p>
+          ))}
+        </dl>
+      ) : null}
       {face ? (
         <dl className="mt-2 space-y-0.5 border-t border-border pt-2">
           <Row k="yaw / pitch / roll" v={`${fmt(face.pose?.yawDeg, 1)} / ${fmt(face.pose?.pitchDeg, 1)} / ${fmt(face.pose?.rollDeg, 1)}°`} />

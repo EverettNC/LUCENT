@@ -83,9 +83,11 @@ describe("house record shape", () => {
     assert.deepEqual(Object.keys(m.lucent).sort(), ["focused", "kind", "seeing", "transmission"]);
   });
 
-  it("adds the reading beside them, never inside", () => {
+  it("adds the reading beside them, never inside, as kind \"reading\"", () => {
     const reading = unavailableHouseReading("reader is loading", 7);
     const m = houseMessage(eye, reading, 7);
+    assert.equal(m.kind, "reading");
+    assert.equal(m.source, "lucent");
     assert.deepEqual(Object.keys(m.lucent).sort(), ["focused", "kind", "seeing", "transmission"]);
     assert.equal(m.reading?.available, false);
     assert.equal(m.reading?.reason, "reader is loading");
@@ -100,7 +102,14 @@ describe("house record shape", () => {
       ms: 12.3456,
       face: { available: true, reason: null, delegate: "GPU" },
       handsPart: { available: false, reason: "hand model missing", delegate: null },
+      posePart: { available: true, reason: null, delegate: "GPU" },
       hands: [],
+      bodies: [
+        {
+          landmarks: Array.from({ length: 33 }, (_, i) => [i / 100, 0.5, 0.012345] as [number, number, number]),
+          visibility: Array.from({ length: 33 }, () => 0.98765),
+        },
+      ],
       faces: [
         {
           landmarks,
@@ -125,12 +134,46 @@ describe("house record shape", () => {
         [1000, 0.05],
       ],
       blinks: { perMinute: 12, recent: [] },
+      rhythm: {
+        parts: [
+          {
+            part: "hand_image_right",
+            samples: 120,
+            movement: 0.123456,
+            repetition: {
+              peaks: 8,
+              meanIntervalSamples: 10.7,
+              meanIntervalMs: 356.66666,
+              peaksPerSecond: 2.80373831,
+              spread: 0.0712345,
+              steadiness: 0.9287655,
+            },
+          },
+          { part: "head", samples: 120, movement: 0.001, repetition: null },
+        ],
+        events: [],
+      },
     });
     assert.equal(h.available, true, "face is available even though hands are not");
     assert.equal(h.reason, "hand model missing");
     assert.equal(h.fps, 24);
     assert.equal(h.ms, 12.35);
-    assert.deepEqual(h.delegate, { face: "GPU", hands: null });
+    assert.deepEqual(h.delegate, { face: "GPU", hands: null, pose: "GPU" });
+    assert.equal(h.bodies, 1);
+    assert.equal(h.body[0].landmarks.length, 33);
+    assert.equal(h.body[0].visibility[0], 0.988);
+    assert.deepEqual(h.rhythm.parts[0], {
+      part: "hand_image_right",
+      samples: 120,
+      movement: 0.1235,
+      repeating: true,
+      peaksPerSecond: 2.804,
+      steadiness: 0.929,
+      peaks: 8,
+    });
+    assert.equal(h.rhythm.parts[1].repeating, false);
+    assert.equal(h.rhythm.parts[1].peaksPerSecond, null);
+    assert.equal(h.local.minuteOfDay, new Date(1000).getHours() * 60 + new Date(1000).getMinutes());
     assert.equal(h.faces, 1);
     assert.equal(h.hands, 0);
     assert.equal(h.face[0].gaze.direction, "right");
