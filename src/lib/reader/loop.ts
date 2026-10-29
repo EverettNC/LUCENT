@@ -84,6 +84,11 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
   let lastSerial = -1;
   let lastSource: ReaderSource | null = null;
   let lastPublishedT = -Infinity;
+  // A fresh reading not yet posted / not yet shown. A still photo gives one
+  // fresh frame only; it must still reach the house record when the gate
+  // next opens, not be lost because it landed between two posts.
+  let unposted = false;
+  let unshown = false;
   const mouth = new SampleSeries(MOUTH_WINDOW_MS);
   const blinks = new BlinkLog();
   const rhythm = new RhythmTracker();
@@ -181,14 +186,16 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
       if (face && face.mouth.open !== null) mouth.push(last.t, face.mouth.open);
       blinks.update(last.t, face ? face.iris.closed : null);
       rhythm.update(last.t, partsFromReading(last));
+      unposted = true;
+      unshown = true;
     }
 
     hooks.draw?.(source, last, engine);
 
-    if (last && fresh) {
+    if (last && (unposted || unshown)) {
       const fps = rate.rate(now);
-      const shouldPublish = publishGate(now);
-      const shouldPanel = panelGate(now);
+      const shouldPublish = unposted && publishGate(now);
+      const shouldPanel = unshown && panelGate(now);
       if (shouldPublish || shouldPanel) {
         const house = houseReading(last, {
           fps,
@@ -202,9 +209,11 @@ export function startReaderLoop(hooks: LoopHooks = {}): () => void {
         if (shouldPublish) {
           publish(house);
           lastPublishedT = last.t;
+          unposted = false;
         }
         if (shouldPanel) {
           useReader.getState().report({ status: "reading", reason: null, latest: last, house, fps });
+          unshown = false;
         }
       }
     } else if (panelGate(now)) {
