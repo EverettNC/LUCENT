@@ -17,6 +17,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+# Lucent's own source lives in src/lib; the Python "lib/" rule above must not hide it.
+!src/lib/
 lib64/
 parts/
 sdist/
