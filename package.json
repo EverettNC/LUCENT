@@ -8,11 +8,12 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/cornea/house-record.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/cornea/house-record.test.ts src/lib/reader/geometry.test.ts src/lib/reader/reader.test.ts src/lib/reader/rhythm.test.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.1.0",
     "@radix-ui/react-slider": "^1.3.6",
     "@react-three/drei": "^10.7.8",
     "@react-three/fiber": "^9.7.0",

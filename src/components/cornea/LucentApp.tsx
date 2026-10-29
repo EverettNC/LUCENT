@@ -3,6 +3,7 @@ import { LAYERS, formatDiopter } from "@/lib/cornea/optics";
 import { useLiveFeed } from "@/lib/cornea/live-feed";
 import { useCornea, useOptics } from "@/lib/cornea/store";
 import { eyeFromLive, postLucentHouse } from "@/lib/cornea/house-record";
+import { useReader } from "@/lib/reader/store";
 import { Controls } from "./Controls";
 import { cn } from "@/lib/utils";
 
@@ -10,6 +11,9 @@ const CorneaScene = lazy(() =>
   import("./CorneaScene").then((m) => ({ default: m.CorneaScene })),
 );
 const SightView = lazy(() => import("./SightView").then((m) => ({ default: m.SightView })));
+const ReaderView = lazy(() =>
+  import("@/components/reader/ReaderView").then((m) => ({ default: m.ReaderView })),
+);
 
 function Readout() {
   const optics = useOptics();
@@ -94,21 +98,23 @@ export function LucentApp() {
   const layer = LAYERS.find((l) => l.id === selectedLayer);
   const live = useLiveFeed();
   const optics = useOptics();
+  const readerOn = useReader((s) => s.on);
+  const setReaderOptics = useReader((s) => s.setOptics);
 
   useEffect(() => {
-    const emit = () =>
-      postLucentHouse(
-        eyeFromLive({
-          status: live.status,
-          kind: live.kind,
-          transmission: optics.transmission,
-          defocusD: optics.defocusD,
-        }),
-      );
+    const eye = eyeFromLive({
+      status: live.status,
+      kind: live.kind,
+      transmission: optics.transmission,
+      defocusD: optics.defocusD,
+    });
+    // The reader posts its readings beside these same four fields.
+    setReaderOptics({ transmission: optics.transmission, defocusD: optics.defocusD });
+    const emit = () => postLucentHouse(eye);
     emit();
     const id = window.setInterval(emit, 8000);
     return () => window.clearInterval(id);
-  }, [live.status, live.kind, optics.transmission, optics.defocusD]);
+  }, [live.status, live.kind, optics.transmission, optics.defocusD, setReaderOptics]);
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-bg text-fg">
@@ -129,6 +135,11 @@ export function LucentApp() {
               </Suspense>
             </GlBoundary>
           </div>
+          {readerOn ? (
+            <Suspense fallback={null}>
+              <ReaderView />
+            </Suspense>
+          ) : null}
           {layer ? (
             <p className="pointer-events-none absolute bottom-3 left-3 max-w-xs rounded-md bg-bg/70 px-3 py-2 text-xs leading-relaxed text-fg lg:hidden">
               <span className="font-medium">{layer.name}</span>

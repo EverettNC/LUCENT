@@ -1,4 +1,4 @@
-import { Camera, ImageIcon, Layers, Monitor, SplitSquareHorizontal } from "lucide-react";
+import { Camera, ImageIcon, Layers, Monitor, ScanFace, SplitSquareHorizontal } from "lucide-react";
 import { useRef } from "react";
 import { LAYERS, PATHOLOGY, formatDiopter, formatMm, type PathologyId } from "@/lib/cornea/optics";
 import {
@@ -9,6 +9,7 @@ import {
   useLiveFeed,
 } from "@/lib/cornea/live-feed";
 import { useCornea, useCorneaParams, useOptics } from "@/lib/cornea/store";
+import { useReader } from "@/lib/reader/store";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
@@ -75,6 +76,8 @@ export function Controls() {
   const selectedLayer = useCornea((s) => s.selectedLayer);
   const setSelectedLayer = useCornea((s) => s.setSelectedLayer);
   const photoRef = useRef<HTMLInputElement>(null);
+  const readerOn = useReader((s) => s.on);
+  const setReaderOn = useReader((s) => s.setOn);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.85fr)]">
@@ -201,6 +204,10 @@ export function Controls() {
           </Toggle>
           <Toggle on={mosaic} onClick={() => setMosaic(!mosaic)}>
             Mosaic
+          </Toggle>
+          <Toggle on={readerOn} onClick={() => setReaderOn(!readerOn)}>
+            <ScanFace className="size-3.5" />
+            Read
           </Toggle>
         </div>
       </section>
