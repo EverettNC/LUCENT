@@ -156,7 +156,11 @@ function houseRhythmEvent(e: RhythmEvent): RhythmEvent {
 
 const roundLm = (p: Landmark): Landmark => [round(p[0])!, round(p[1])!, round(p[2])!];
 
-function houseFace(f: FaceReading): HouseFace {
+/**
+ * One face as the house record carries it. Exported so a being that reads
+ * through Lucent (AlphaVox's eye page) sends the same shape the house gets.
+ */
+export function houseFace(f: FaceReading): HouseFace {
   return {
     pose: f.pose
       ? { yawDeg: round(f.pose.yawDeg, 2), pitchDeg: round(f.pose.pitchDeg, 2), rollDeg: round(f.pose.rollDeg, 2) }
