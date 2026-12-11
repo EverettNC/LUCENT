@@ -8,7 +8,7 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/cornea/house-record.test.ts src/lib/reader/geometry.test.ts src/lib/reader/reader.test.ts src/lib/reader/rhythm.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/cornea/house-record.test.ts src/lib/reader/geometry.test.ts src/lib/reader/reader.test.ts src/lib/reader/rhythm.test.ts src/lib/live-avatar/mesh.test.js",
     "lint": "eslint .",
     "format": "prettier --write ."
   },

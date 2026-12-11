@@ -1,0 +1,176 @@
+/**
+ * The live avatar's geometry, run for real under node --test.
+ *
+ * The face used here is Google's own canonical face (MediaPipe's
+ * canonical_face_model.obj, Apache-2.0, in fixtures/): the 468 points of the
+ * same Face Mesh Lucent's reader returns, laid out flat and straight on by
+ * Google's texture coordinates. No face here is made up.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  area2,
+  buildRig,
+  EYE_LOOPS,
+  faceSize,
+  INNER_LIPS,
+  mouthGap,
+  mouthUv,
+  OneEuro,
+  poseRig,
+  RINGS,
+  toPixels,
+  turnAmount,
+} from "../../../public/live-avatar/mesh.js";
+
+/** Google's canonical face as 468 normalized [x, y, z] points, y down. */
+function canonicalFace() {
+  const text = readFileSync(fileURLToPath(new URL("./fixtures/canonical_face_model.obj", import.meta.url)), "utf8");
+  const v = [], vt = [], uvOf = new Map();
+  for (const line of text.split("\n")) {
+    const s = line.trim().split(/\s+/);
+    if (s[0] === "v") v.push(s.slice(1, 4).map(Number));
+    else if (s[0] === "vt") vt.push(s.slice(1, 3).map(Number));
+    else if (s[0] === "f") {
+      for (const p of s.slice(1)) {
+        const [a, b] = p.split("/").map((x) => Number(x) - 1);
+        uvOf.set(a, b);
+      }
+    }
+  }
+  assert.equal(v.length, 468);
+  return v.map((xyz, i) => {
+    const [u, w] = vt[uvOf.get(i)];
+    return [u, 1 - w, xyz[2] / 100];
+  });
+}
+
+/** Points placed in a frame: face fills `size` of the frame, offset by (ox, oy). */
+function placed(face, size, ox, oy) {
+  return face.map(([x, y, z]) => [ox + x * size, oy + y * size, z]);
+}
+
+test("rig: the triangles cover the whole still, edge to edge, with nothing overlapping", () => {
+  const face = placed(canonicalFace(), 0.6, 0.2, 0.15);
+  const w = 1280, h = 960;
+  const rig = buildRig(face, w, h);
+  let total = 0;
+  for (const [a, b, c] of [...rig.faceTris, ...rig.mouthTris]) total += Math.abs(area2(rig.ref, a, b, c)) / 2;
+  assert.ok(Math.abs(total - w * h) / (w * h) < 1e-6, `triangles cover ${total} of ${w * h}`);
+  assert.equal(rig.ring.length, RINGS.length * 36);
+});
+
+test("rig: the inside of the mouth is its own set of triangles, made only of inner-lip points", () => {
+  const rig = buildRig(placed(canonicalFace(), 0.6, 0.2, 0.15), 1280, 960);
+  const inner = new Set(INNER_LIPS);
+  assert.equal(rig.mouthTris.length, 18, "Google's mesh closes the mouth with 18 triangles");
+  for (const t of rig.mouthTris) for (const i of t) assert.ok(inner.has(i));
+  for (const t of rig.faceTris) assert.ok(!t.every((i) => inner.has(i)));
+});
+
+test("pose: the same face, read anywhere in the frame at any size, lands exactly on the still", () => {
+  const canon = canonicalFace();
+  const rig = buildRig(placed(canon, 0.6, 0.2, 0.15), 1280, 960);
+  const live = placed(canon, 0.31, 0.47, 0.05); // smaller and off to one side
+  const out = poseRig(rig, live, 640, 480);
+  for (let i = 0; i < rig.ref.length; i++) {
+    assert.ok(Math.abs(out[2 * i] - rig.ref[i][0]) < 1e-3, `x of point ${i}`);
+    assert.ok(Math.abs(out[2 * i + 1] - rig.ref[i][1]) < 1e-3, `y of point ${i}`);
+  }
+});
+
+test("pose: when the live mouth opens, the still's mouth opens with it, and the edge stays put", () => {
+  const canon = canonicalFace();
+  const rig = buildRig(placed(canon, 0.6, 0.2, 0.15), 1280, 960);
+  const live = placed(canon, 0.6, 0.2, 0.15).map((p) => p.slice());
+  // Lower inner lip and the lower lip line drop by 4% of the frame.
+  const lower = [14, 87, 178, 88, 95, 317, 402, 318, 324];
+  for (const i of lower) live[i][1] += 0.04;
+  const out = poseRig(rig, live, 1280, 960);
+  const k = rig.size / faceSize(toPixels(live, 1280, 960));
+  assert.ok(out[2 * 14 + 1] - rig.ref[14][1] > 0.03 * 960 * k * 0.9, "lower lip did not drop");
+  assert.ok(Math.abs(out[2 * 13 + 1] - rig.ref[13][1]) < 0.02 * 960, "upper lip moved too far");
+  for (let i = rig.borderStart; i < rig.borderEnd; i++) {
+    assert.equal(out[2 * i], Math.fround(rig.ref[i][0]));
+    assert.equal(out[2 * i + 1], Math.fround(rig.ref[i][1]));
+  }
+  assert.ok(mouthGap(toPixels(live, 1280, 960)) > mouthGap(rig.ref));
+});
+
+test("pose: the rings carry their share of the outline's movement", () => {
+  const canon = canonicalFace();
+  const rig = buildRig(placed(canon, 0.6, 0.2, 0.15), 1280, 960);
+  const live = placed(canon, 0.6, 0.2, 0.15).map((p) => p.slice());
+  live[152][1] += 0.05; // chin down
+  const out = poseRig(rig, live, 1280, 960);
+  const chinMove = out[2 * 152 + 1] - rig.ref[152][1];
+  for (const r of rig.ring.filter((q) => q.oval === 152)) {
+    const ringMove = out[2 * r.index + 1] - rig.ref[r.index][1];
+    const dxFace = out[2 * 152] - rig.ref[152][0];
+    assert.ok(Math.abs(ringMove - chinMove * r.follow) < 1e-3, `ring at ${r.follow}`);
+    assert.ok(Math.abs(out[2 * r.index] - rig.ref[r.index][0] - dxFace * r.follow) < 1e-3);
+  }
+});
+
+test("the canonical face reads as straight on, mouth closed", () => {
+  const px = toPixels(placed(canonicalFace(), 0.6, 0.2, 0.15), 1280, 960);
+  assert.ok(Math.abs(turnAmount(px)) < 0.05);
+  assert.ok(mouthGap(px) < 0.05);
+});
+
+test("open-mouth still: only the inner-lip texture places change", () => {
+  const canon = canonicalFace();
+  const rig = buildRig(placed(canon, 0.6, 0.2, 0.15), 1280, 960);
+  const open = placed(canon, 0.6, 0.2, 0.15).map((p) => p.slice());
+  for (const i of [14, 87, 178, 88, 95, 317, 402, 318, 324]) open[i][1] += 0.05;
+  const uv = mouthUv(rig, open, 1280, 960);
+  const inner = new Set(INNER_LIPS);
+  for (let i = 0; i < uv.length; i++) {
+    if (inner.has(i)) continue;
+    assert.deepEqual(uv[i], rig.uv[i]);
+  }
+  assert.ok(uv[14][1] > rig.uv[14][1]);
+});
+
+test("One Euro: holds a still value still and follows a move", () => {
+  const f = new OneEuro();
+  let out;
+  for (let t = 0; t <= 1000; t += 33) out = f.filter(Float32Array.of(5, 5), t);
+  assert.equal(out[0], 5);
+  for (let t = 1033; t <= 2500; t += 33) out = f.filter(Float32Array.of(105, 5), t);
+  assert.ok(Math.abs(out[0] - 105) < 0.5, `still at ${out[0]} after the move`);
+  assert.equal(out[1], 5);
+});
+
+test("rig: the whole picture is covered for a face near a corner too", () => {
+  const w = 1280, h = 720;
+  const rig = buildRig(placed(canonicalFace(), 0.45, 0.02, 0.5), w, h);
+  let total = 0;
+  for (const [a, b, c] of [...rig.faceTris, ...rig.mouthTris]) total += Math.abs(area2(rig.ref, a, b, c)) / 2;
+  assert.ok(Math.abs(total - w * h) / (w * h) < 1e-6, `triangles cover ${total} of ${w * h}`);
+});
+
+test("rig: with iris points, each eye opening is a fan around its own iris", () => {
+  // Google's canonical face has no iris points; the reader returns ten more
+  // (468 to 477). Here each iris centre is put at the middle of its eye
+  // opening, which is where a straight-ahead gaze puts it.
+  const canon = canonicalFace();
+  const mid = (loop) => [0, 1, 2].map((k) => loop.reduce((s, i) => s + canon[i][k], 0) / loop.length);
+  const withIris = canon.concat([mid(EYE_LOOPS[0]), ...Array(4).fill(mid(EYE_LOOPS[0])), mid(EYE_LOOPS[1]), ...Array(4).fill(mid(EYE_LOOPS[1]))]);
+  const rig = buildRig(placed(withIris, 0.6, 0.2, 0.15), 1280, 960);
+  assert.equal(rig.irises.length, 2);
+  for (const { iris, loop } of rig.irises) {
+    const fan = rig.faceTris.filter((t) => t[0] === iris);
+    assert.equal(fan.length, loop.length);
+  }
+  let total = 0;
+  for (const [a, b, c] of [...rig.faceTris, ...rig.mouthTris]) total += Math.abs(area2(rig.ref, a, b, c)) / 2;
+  assert.ok(Math.abs(total - 1280 * 960) / (1280 * 960) < 1e-6);
+  // Look left: the iris centre moves in the live reading, and in the still with it.
+  const live = placed(withIris, 0.6, 0.2, 0.15).map((p) => p.slice());
+  live[468][0] -= 0.004;
+  const out = poseRig(rig, live, 1280, 960);
+  assert.ok(out[2 * 468] < rig.ref[468][0] - 2);
+});

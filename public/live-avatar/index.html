@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Live avatar — reads through Lucent</title>
+<style>
+  :root { --tiffany: #0abab5; --ink: #ececec; --dim: #8b9196; --bg: #09090b; --line: #2a2d33; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 15px/1.4 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px;
+    border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0 12px 0 0; font-size: 15px; font-weight: 600; color: var(--tiffany); letter-spacing: .02em; }
+  button, label.file { height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: #c5d0d4; color: var(--bg);
+    font: 500 13px/34px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+  button.ghost, label.file { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+  button.rec { background: #c0392b; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  label.file input { display: none; }
+  label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
+  #stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: #000; }
+  #stage.solo { grid-template-columns: 1fr; }
+  #stage.solo .pane.cam { display: none; }
+  .pane { position: relative; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+  .pane video, .pane canvas { max-width: 100%; max-height: 100%; }
+  .mirrored video, .mirrored canvas { transform: scaleX(-1); }
+  .tag { position: absolute; top: 10px; left: 12px; margin: 0; font: 11px/1.2 ui-monospace, Menlo, monospace;
+    letter-spacing: .08em; color: var(--tiffany); }
+  .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+    text-align: center; color: var(--dim); font-size: 14px; }
+  footer { display: flex; gap: 18px; padding: 8px 14px; border-top: 1px solid var(--line); font: 12px/1.3 ui-monospace, Menlo, monospace; color: var(--dim); }
+  footer b { color: var(--ink); font-weight: 500; }
+  #say { flex: 1; text-align: right; color: var(--ink); font-family: "IBM Plex Sans", system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LIVE AVATAR</h1>
+  <button id="start" type="button">Start camera</button>
+  <button id="takeFace" type="button" class="ghost" disabled>Take my face</button>
+  <button id="takeMouth" type="button" class="ghost" disabled>Take my open mouth</button>
+  <label class="file" title="A straight-on portrait, mouth closed">Use a portrait<input id="portrait" type="file" accept="image/*" /></label>
+  <button id="keep" type="button" class="ghost" disabled>Keep on this Mac</button>
+  <button id="forget" type="button" class="ghost" disabled>Forget</button>
+  <button id="view" type="button" class="ghost">Avatar only</button>
+  <button id="record" type="button" class="rec" disabled>Record with my voice</button>
+  <label class="check"><input id="mirror" type="checkbox" checked /> Mirror view</label>
+  <label class="check" title="Plays your voice back through the speakers. Use headphones."><input id="hear" type="checkbox" /> Hear my voice</label>
+</header>
+<div id="stage" class="mirrored">
+  <div class="pane cam">
+    <video id="cam" autoplay muted playsinline></video>
+    <p class="tag">CAMERA, READ BY LUCENT</p>
+    <div class="empty" id="camEmpty">Press Start camera. Nothing leaves this Mac: the camera, the reader and the avatar all run here.</div>
+  </div>
+  <div class="pane av">
+    <canvas id="avatar"></canvas>
+    <p class="tag">AVATAR</p>
+    <div class="empty" id="avEmpty">Look straight at the camera with your mouth closed and press Take my face, or hand in a portrait.</div>
+  </div>
+</div>
+<footer>
+  <span>reader <b id="delegate">not loaded</b></span>
+  <span>face <b id="faceSeen">none</b></span>
+  <span>frames <b id="fps">0</b>/s</span>
+  <span>reading <b id="ms">0</b> ms</span>
+  <span>mouth inside <b id="mouthState">plain</b></span>
+  <span id="say"></span>
+</footer>
+<script type="module" src="./avatar.js"></script>
+</body>
+</html>
