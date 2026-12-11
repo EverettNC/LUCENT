@@ -19,6 +19,7 @@
   button.rec { background: #c0392b; color: #fff; }
   button:disabled { opacity: .4; cursor: default; }
   label.file input { display: none; }
+  [hidden] { display: none !important; }
   label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
   #stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: #000; }
   #stage.solo { grid-template-columns: 1fr; }
@@ -42,6 +43,7 @@
   <button id="takeFace" type="button" class="ghost" disabled>Take my face</button>
   <button id="takeMouth" type="button" class="ghost" disabled>Take my open mouth</button>
   <label class="file" title="A portrait of you. Or save one as portrait.jpg in the Live avatar portrait folder in Pictures">Use a portrait<input id="portrait" type="file" accept="image/*" /></label>
+  <button id="square" type="button" class="ghost" disabled title="Look at the camera, mouth closed, and the avatar lines up with your face">Square up</button>
   <button id="keep" type="button" class="ghost" disabled>Keep on this Mac</button>
   <button id="forget" type="button" class="ghost" disabled>Forget</button>
   <button id="view" type="button" class="ghost">Avatar only</button>

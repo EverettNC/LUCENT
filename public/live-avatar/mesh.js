@@ -41,8 +41,8 @@ export const LIP_MID = [13, 14];
  * face's movement each one carries: the near ring follows most of it (hair,
  * ears, jaw line), the far ring a little, the picture's edge none. */
 export const RINGS = [
-  { scale: 1.35, follow: 0.75, turn: 0.6, room: 0.45 },
-  { scale: 1.9, follow: 0.3, turn: 0.2, room: 0.8 },
+  { scale: 1.35, follow: 0.75, turn: 0.6, slide: 0.95, room: 0.45 },
+  { scale: 1.9, follow: 0.3, turn: 0.2, slide: 0.75, room: 0.8 },
 ];
 
 /** Signed area times two; positive is counter-clockwise on screen (y down). */
@@ -192,12 +192,12 @@ export function buildRig(landmarks, w, h) {
     return { rOval, rEdge: Math.hypot(e[0] - center[0], e[1] - center[1]) };
   });
   for (let r = 0; r < RINGS.length; r++) {
-    const { scale, follow, turn, room } = RINGS[r];
+    const { scale, follow, turn, slide, room } = RINGS[r];
     const cur = [];
     FACE_OVAL.forEach((k, j) => {
       const { rOval, rEdge } = reach[j];
       const t = Math.min(scale, (rOval + room * (rEdge - rOval)) / (rOval || 1));
-      ring.push({ index: pts.length, oval: k, follow, turn });
+      ring.push({ index: pts.length, oval: k, follow, turn, slide });
       cur.push(pts.length);
       pts.push([center[0] + (face[k][0] - center[0]) * t, center[1] + (face[k][1] - center[1]) * t]);
     });
@@ -235,6 +235,7 @@ export function buildRig(landmarks, w, h) {
     center,
     size: faceSize(face),
     angle: eyeAngle(face),
+    shape: shapeOfPixels(face),
     ring,
     irises,
     borderStart,
@@ -285,27 +286,82 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 // ---------------------------------------------------------------------------
 
 /**
+ * A face's shape with its place, size and tilt taken out: each point relative
+ * to the face's centre, over the face's size, turned level.
+ */
+export function shapeOfPixels(px) {
+  const center = faceCenter(px);
+  const size = faceSize(px) || 1;
+  const angle = eyeAngle(px);
+  const c = Math.cos(-angle), s = Math.sin(-angle);
+  const pts = px.map(([x, y]) => {
+    const dx = (x - center[0]) / size, dy = (y - center[1]) / size;
+    return [dx * c - dy * s, dx * s + dy * c];
+  });
+  return { pts, center, size, angle };
+}
+
+/** The same for a live reading, normalized landmarks in a fw by fh frame. */
+export function shapeOf(landmarks, fw, fh) {
+  return shapeOfPixels(toPixels(landmarks, fw, fh));
+}
+
+/** How far the head may move the picture, in face sizes, and how much it may grow or shrink. */
+export const MOVE_LIMIT = 0.5;
+export const SCALE_LIMITS = [0.8, 1.25];
+
+/**
  * Where every point of the rig goes for one live reading.
- * The live face is brought to the still's place and size, so the avatar stays
- * framed where the still had it; turning, tilting, nodding and every
- * expression come through, because those change the points' shape, not
- * just their place.
+ *
+ * With `neutral` (his own live face at rest, read once when he squares up),
+ * the still keeps its own face and moves by what his face does beyond that
+ * rest: every expression, and the head's tilt, its movement across the frame
+ * and toward or away from the camera, so a portrait taken with another camera,
+ * angle or lens sits square and moves with him. Without it, the live face is
+ * compared with the still's own face, which is right when the still was taken
+ * from the same camera a moment ago.
  * @param {object} rig from buildRig
  * @param {Array<[number, number, number]>} live normalized landmarks from the reader
  * @param {number} fw live frame width
  * @param {number} fh live frame height
  * @param {Float32Array} [out] reused buffer, 2 numbers per rig point
+ * @param {object} [neutral] shapeOf his resting face in the same live frame
  */
-export function poseRig(rig, live, fw, fh, out) {
+export function poseRig(rig, live, fw, fh, out, neutral) {
   const n = rig.ref.length;
   const target = out && out.length === n * 2 ? out : new Float32Array(n * 2);
-  const px = toPixels(live, fw, fh);
-  const lc = faceCenter(px);
-  const k = rig.size / (faceSize(px) || 1);
-  const count = Math.min(rig.nFace, px.length);
+  const L = shapeOf(live, fw, fh);
+  const N = neutral || rig.shape;
+  const [cx, cy] = rig.center;
+  // The head's own movement since rest: tilt, size and place.
+  const tilt = L.angle - N.angle;
+  let grow = 1, tx = 0, ty = 0;
+  if (neutral) {
+    grow = Math.min(SCALE_LIMITS[1], Math.max(SCALE_LIMITS[0], L.size / N.size));
+    const k = rig.size / N.size;
+    tx = (L.center[0] - N.center[0]) * k;
+    ty = (L.center[1] - N.center[1]) * k;
+    const far = Math.hypot(tx, ty) / (MOVE_LIMIT * rig.size);
+    if (far > 1) {
+      tx /= far;
+      ty /= far;
+    }
+  }
+  const ct = Math.cos(tilt), st = Math.sin(tilt);
+  const ca = Math.cos(rig.angle), sa = Math.sin(rig.angle);
+  const move = (x, y, share, slide) => {
+    const a = tilt * share, g = 1 + (grow - 1) * share;
+    const c = Math.cos(a), s = Math.sin(a);
+    return [cx + tx * slide + g * ((x - cx) * c - (y - cy) * s), cy + ty * slide + g * ((x - cx) * s + (y - cy) * c)];
+  };
+  const count = Math.min(rig.nFace, L.pts.length, N.pts.length);
   for (let i = 0; i < count; i++) {
-    target[2 * i] = rig.center[0] + (px[i][0] - lc[0]) * k;
-    target[2 * i + 1] = rig.center[1] + (px[i][1] - lc[1]) * k;
+    // What his face does beyond rest, in the still's size and the still's own tilt.
+    const ex = (L.pts[i][0] - N.pts[i][0]) * rig.size, ey = (L.pts[i][1] - N.pts[i][1]) * rig.size;
+    const x = rig.ref[i][0] - cx + ex * ca - ey * sa;
+    const y = rig.ref[i][1] - cy + ex * sa + ey * ca;
+    target[2 * i] = cx + tx + grow * (x * ct - y * st);
+    target[2 * i + 1] = cy + ty + grow * (x * st + y * ct);
   }
   // A still read with iris points and a live reading without them: each iris
   // moves with its own eye opening, by the opening's average movement.
@@ -329,19 +385,14 @@ export function poseRig(rig, live, fw, fh, out) {
       target[2 * i + 1] = rig.ref[i][1];
     }
   }
-  // The rings turn with the head by their share of its tilt, and carry their
-  // share of whatever the outline does beyond that tilt (jaw, cheeks, brow).
-  const tilt = eyeAngle(px) - rig.angle;
-  const [cx, cy] = rig.center;
-  const rot = (x, y, a) => {
-    const c = Math.cos(a), s = Math.sin(a);
-    return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
-  };
+  // The rings move with the head by their share of its tilt, size and place,
+  // and carry their share of whatever the outline does beyond that (jaw,
+  // cheeks, brow). The picture's edge never moves.
   for (const r of rig.ring) {
-    const [rx, ry] = rot(rig.ref[r.oval][0], rig.ref[r.oval][1], tilt);
+    const [rx, ry] = move(rig.ref[r.oval][0], rig.ref[r.oval][1], 1, 1);
     const ex = target[2 * r.oval] - rx;
     const ey = target[2 * r.oval + 1] - ry;
-    const [qx, qy] = rot(rig.ref[r.index][0], rig.ref[r.index][1], tilt * r.turn);
+    const [qx, qy] = move(rig.ref[r.index][0], rig.ref[r.index][1], r.turn, r.slide);
     target[2 * r.index] = qx + ex * r.follow;
     target[2 * r.index + 1] = qy + ey * r.follow;
   }

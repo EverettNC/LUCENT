@@ -13,7 +13,7 @@
  * The geometry is in mesh.js; this file is the camera, the reader, the stills,
  * the drawing (WebGL) and the recording.
  */
-import { buildRig, mouthGap, mouthUv, OneEuro, poseRig, roomAround, toPixels, turnAmount } from "./mesh.js";
+import { buildRig, mouthGap, mouthUv, OneEuro, poseRig, roomAround, shapeOf, toPixels, turnAmount } from "./mesh.js";
 
 const BASE = "/mediapipe";
 const FILES = {
@@ -35,7 +35,7 @@ const PORTRAIT_TURN = 0.35;
 const $ = (id) => document.getElementById(id);
 const el = {
   start: $("start"), takeFace: $("takeFace"), takeMouth: $("takeMouth"), portrait: $("portrait"),
-  keep: $("keep"), forget: $("forget"), view: $("view"), record: $("record"), mirror: $("mirror"), hear: $("hear"),
+  keep: $("keep"), square: $("square"), forget: $("forget"), view: $("view"), record: $("record"), mirror: $("mirror"), hear: $("hear"),
   stage: $("stage"), cam: $("cam"), canvas: $("avatar"), camEmpty: $("camEmpty"), avEmpty: $("avEmpty"),
   delegate: $("delegate"), faceSeen: $("faceSeen"), fps: $("fps"), ms: $("ms"), mouthState: $("mouthState"), say: $("say"),
 };
@@ -233,6 +233,8 @@ const state = {
   mic: null,
   monitor: null,
   portrait: null, // the portrait's file name, when the avatar's face is a portrait
+  neutral: null, // his own live face at rest (shapeOf), so the still moves by what his face does beyond it
+  squareNext: false, // square up on the next good frame
 };
 
 /** A frame or picture, drawn at most STILL_MAX on its long side. */
@@ -310,11 +312,13 @@ async function usePortrait(blob, name) {
   const roomy = withRoom(still, got.landmarks);
   useFaceStill(roomy.canvas, roomy.landmarks);
   state.portrait = name;
+  state.neutral = null;
+  state.squareNext = true;
   // A portrait with the mouth open already shows his teeth: use them inside the mouth.
   if (got.gap > CLOSED) useMouthStill(roomy.canvas, roomy.landmarks);
   say(state.stream
-    ? `Your portrait is the avatar now (${name}). Talk, and it moves with you.`
-    : `Your portrait is the avatar now (${name}). Press Start camera, then talk, and it moves with you.`);
+    ? `Your portrait is the avatar now (${name}). Look at the camera, mouth closed, and it squares up to your face.`
+    : `Your portrait is the avatar now (${name}). Press Start camera and look at it, mouth closed, and it squares up to your face.`);
   return true;
 }
 
@@ -337,6 +341,10 @@ function useFaceStill(canvas, landmarks) {
   state.rig = rig;
   state.targets = Float32Array.from(rig.ref.flat());
   state.smoother.reset();
+  // A camera still is his own face at rest; a portrait waits to be squared up to his live face.
+  state.neutral = shapeOf(landmarks, canvas.width, canvas.height);
+  state.squareNext = false;
+  el.square.disabled = false;
   setRig(rig, canvas);
   // A mouth still belongs with the face it was taken with.
   state.mouthStill = null;
@@ -418,7 +426,7 @@ async function toCanvas(blob) {
 el.keep.addEventListener("click", async () => {
   if (!state.faceStill) return;
   const pack = async (s) => s && { png: await toBlob(s.canvas), landmarks: s.landmarks };
-  await store("put", "face", await pack(state.faceStill));
+  await store("put", "face", { ...(await pack(state.faceStill)), portrait: state.portrait });
   if (state.mouthStill) await store("put", "mouth", await pack(state.mouthStill));
   else await store("delete", "mouth");
   el.forget.disabled = false;
@@ -437,6 +445,11 @@ async function restore() {
     const face = await store("get", "face");
     if (!face) return;
     useFaceStill(await toCanvas(face.png), face.landmarks);
+    if (face.portrait) {
+      state.portrait = face.portrait;
+      state.neutral = null;
+      state.squareNext = true;
+    }
     const mouth = await store("get", "mouth");
     if (mouth) useMouthStill(await toCanvas(mouth.png), mouth.landmarks);
     el.forget.disabled = false;
@@ -477,7 +490,7 @@ el.start.addEventListener("click", async () => {
     }
     if (!state.rig) await restore();
     if (!state.rig) say("Look straight at the camera, mouth closed, and press Take my face, or press Use a portrait.");
-    else if (state.portrait) say(`Your portrait is the avatar (${state.portrait}). Talk, and it moves with you.`);
+    else if (state.portrait) say(`Your portrait is the avatar (${state.portrait}). Look at the camera, mouth closed, and it squares up to your face.`);
     requestAnimationFrame(loop);
   } catch (err) {
     el.start.disabled = false;
@@ -492,9 +505,22 @@ function loop() {
     el.ms.textContent = ms.toFixed(1);
     el.faceSeen.textContent = faces.length ? "seen" : "none";
     if (faces.length && state.rig) {
-      const raw = poseRig(state.rig, faces[0], el.cam.videoWidth, el.cam.videoHeight, state.targets);
-      const steady = state.smoother.filter(raw, performance.now());
-      render(state.rig, steady, !!state.mouthStill);
+      const vw = el.cam.videoWidth, vh = el.cam.videoHeight;
+      if (state.squareNext) {
+        // Square up on a frame where he looks at the camera with his mouth closed.
+        const px = toPixels(faces[0], vw, vh);
+        if (Math.abs(turnAmount(px)) < STRAIGHT_ON && mouthGap(px) < CLOSED) {
+          state.neutral = shapeOf(faces[0], vw, vh);
+          state.squareNext = false;
+          state.smoother.reset();
+          say("Squared up to your face. Move, turn and talk, and the avatar moves with you. Press Square up again any time.");
+        }
+      }
+      if (state.neutral) {
+        const raw = poseRig(state.rig, faces[0], vw, vh, state.targets, state.neutral);
+        const steady = state.smoother.filter(raw, performance.now());
+        render(state.rig, steady, !!state.mouthStill);
+      }
     }
     state.frames++;
     const now = performance.now();
@@ -510,6 +536,12 @@ function loop() {
 // ---------------------------------------------------------------------------
 // Views, his voice, and recording.
 // ---------------------------------------------------------------------------
+
+el.square.addEventListener("click", () => {
+  if (!state.rig) return;
+  state.squareNext = true;
+  say("Look at the camera with your mouth closed and hold still a moment.");
+});
 
 el.view.addEventListener("click", () => {
   const solo = el.stage.classList.toggle("solo");

@@ -22,6 +22,7 @@ import {
   poseRig,
   RINGS,
   roomAround,
+  shapeOf,
   toPixels,
   turnAmount,
 } from "../../../public/live-avatar/mesh.js";
@@ -243,4 +244,47 @@ test("pose: a 478-point still read live without iris points keeps each iris in i
   const moved = rig.irises.find(({ loop }) => loop === EYE_LOOPS[0]);
   assert.ok(moved, "no iris found in the first eye");
   assert.ok(out[2 * moved.iris + 1] - rig.ref[moved.iris][1] > 3, "the iris stayed behind");
+});
+
+/** The canonical face with its proportions changed, as a different person or lens would give. */
+function otherFace(canon) {
+  return canon.map(([x, y, z]) => [0.5 + (x - 0.5) * 0.9, 0.5 + (y - 0.5) * 1.08 + 0.02 * (x - 0.5) ** 2, z]);
+}
+
+test("square up: at rest, a portrait keeps its own face exactly, whatever his live face looks like", () => {
+  const canon = canonicalFace();
+  const rig = buildRig(placed(canon, 0.3, 0.35, 0.3), 1280, 960); // a portrait: face small in a wide shot
+  const rest = placed(otherFace(canon), 0.4, 0.1, 0.2); // his live face, another shape, elsewhere in the frame
+  const neutral = shapeOf(rest, 1280, 720);
+  const out = poseRig(rig, rest, 1280, 720, undefined, neutral);
+  for (let i = 0; i < rig.ref.length; i++) {
+    assert.ok(Math.abs(out[2 * i] - rig.ref[i][0]) < 1e-3 && Math.abs(out[2 * i + 1] - rig.ref[i][1]) < 1e-3, `point ${i}`);
+  }
+});
+
+test("square up: when he moves, tilts, leans in and talks, the portrait follows with nothing folded", () => {
+  const canon = canonicalFace();
+  const w = 1280, h = 960;
+  const rig = buildRig(placed(canon, 0.3, 0.35, 0.3), w, h);
+  const restN = placed(otherFace(canon), 0.4, 0.3, 0.2);
+  const neutral = shapeOf(restN, 1280, 720);
+  // The jaw drops: every point below the upper inner lip moves down together.
+  const lipY = restN[13][1];
+  const lower = restN.map((p, i) => i).filter((i) => restN[i][1] > lipY + 1e-4);
+  for (const [deg, dx, dy, grow] of [[0, 0.1, 0, 1], [15, -0.08, 0.05, 1.1], [-25, 0.12, -0.06, 0.9], [20, 0, 0.1, 1.2]]) {
+    const a = (deg * Math.PI) / 180;
+    const pc = [0.5 * 0.4 + 0.3, 0.55 * 0.4 + 0.2];
+    const live = restN.map(([x, y, z], i) => {
+      let X = (x - pc[0]) * 1280, Y = (y - pc[1]) * 720 + (lower.includes(i) ? 18 : 0);
+      [X, Y] = [X * Math.cos(a) - Y * Math.sin(a), X * Math.sin(a) + Y * Math.cos(a)];
+      return [(pc[0] * 1280 + dx * 1280 + X * grow) / 1280, (pc[1] * 720 + dy * 720 + Y * grow) / 720, z];
+    });
+    const out = poseRig(rig, live, 1280, 720, undefined, neutral);
+    assert.equal(folds(rig, out), 0, `${deg} degrees, moved ${dx},${dy}, grown ${grow}`);
+    // The portrait's face moved the way his did.
+    const cx = rig.ref[1][0], ox = out[2], dir = Math.sign(dx);
+    if (dir) assert.equal(Math.sign(ox - cx), dir);
+    // And its mouth opened.
+    assert.ok(out[2 * 14 + 1] - out[2 * 13 + 1] > rig.ref[14][1] - rig.ref[13][1] + 2);
+  }
 });
