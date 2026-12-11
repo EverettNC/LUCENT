@@ -23,6 +23,10 @@ import {
   RINGS,
   roomAround,
   shapeOf,
+  neutralOf,
+  bestFit,
+  TURN_LIMIT,
+  RIGID,
   thinPlate,
   bodyGrid,
   poseBody,
@@ -46,15 +50,52 @@ function canonicalFace() {
     }
   }
   assert.equal(v.length, 468);
+  // Depth in the same units as the texture layout (the model is in centimetres,
+  // about 15.7 of them across the layout's width), nearer the camera smaller.
+  const span = (Math.max(...v.map((p) => p[0])) - Math.min(...v.map((p) => p[0]))) / (Math.max(...vt.map((t) => t[0])) - Math.min(...vt.map((t) => t[0])));
   return v.map((xyz, i) => {
     const [u, w] = vt[uvOf.get(i)];
-    return [u, 1 - w, xyz[2] / 100];
+    return [u, 1 - w, -xyz[2] / span];
   });
 }
 
-/** Points placed in a frame: face fills `size` of the frame, offset by (ox, oy). */
+/**
+ * Google's canonical face as a real head in 3D, every coordinate from the
+ * model itself (not the flat texture layout): about 1 across, centred on 0.5,
+ * y down, nearer the camera smaller. This is the face to turn.
+ */
+function canonicalHead() {
+  const text = readFileSync(fileURLToPath(new URL("./fixtures/canonical_face_model.obj", import.meta.url)), "utf8");
+  const v = [];
+  for (const line of text.split("\n")) {
+    const s = line.trim().split(/\s+/);
+    if (s[0] === "v") v.push(s.slice(1, 4).map(Number));
+  }
+  const xs = v.map((p) => p[0]);
+  const span = Math.max(...xs) - Math.min(...xs);
+  return v.map(([x, y, z]) => [0.5 + x / span, 0.5 - y / span, -z / span]);
+}
+
+/** A head turned by yaw (left-right) and pitch (nod) radians about its rigid centre, seen straight on. */
+function turned(face, yaw, pitch, w, h) {
+  const px = face.map(([x, y, z]) => [x * w, y * h, z * w]);
+  const c = [0, 0, 0];
+  for (const i of RIGID) for (let k = 0; k < 3; k++) c[k] += px[i][k] / RIGID.length;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  return px.map(([x, y, z]) => {
+    let X = x - c[0], Y = y - c[1], Z = z - c[2];
+    [X, Z] = [X * cy + Z * sy, -X * sy + Z * cy];
+    [Y, Z] = [Y * cp - Z * sp, Y * sp + Z * cp];
+    return [(X + c[0]) / w, (Y + c[1]) / h, (Z + c[2]) / w];
+  });
+}
+
+/**
+ * Points placed in a frame: face fills `size` of the frame, offset by (ox, oy).
+ * Depth grows with the face, as the reader's does (it is on the frame width's scale).
+ */
 function placed(face, size, ox, oy) {
-  return face.map(([x, y, z]) => [ox + x * size, oy + y * size, z]);
+  return face.map(([x, y, z]) => [ox + x * size, oy + y * size, z * size]);
 }
 
 test("rig: the triangles cover the whole still, edge to edge, with nothing overlapping", () => {
@@ -258,7 +299,7 @@ test("square up: at rest, a portrait keeps its own face exactly, whatever his li
   const canon = canonicalFace();
   const rig = buildRig(placed(canon, 0.3, 0.35, 0.3), 1280, 960); // a portrait: face small in a wide shot
   const rest = placed(otherFace(canon), 0.4, 0.1, 0.2); // his live face, another shape, elsewhere in the frame
-  const neutral = shapeOf(rest, 1280, 720);
+  const neutral = neutralOf(rest, 1280, 720);
   const out = poseRig(rig, rest, 1280, 720, undefined, neutral);
   for (let i = 0; i < rig.ref.length; i++) {
     assert.ok(Math.abs(out[2 * i] - rig.ref[i][0]) < 1e-3 && Math.abs(out[2 * i + 1] - rig.ref[i][1]) < 1e-3, `point ${i}`);
@@ -270,7 +311,7 @@ test("square up: when he moves, tilts, leans in and talks, the portrait follows 
   const w = 1280, h = 960;
   const rig = buildRig(placed(canon, 0.3, 0.35, 0.3), w, h);
   const restN = placed(otherFace(canon), 0.4, 0.3, 0.2);
-  const neutral = shapeOf(restN, 1280, 720);
+  const neutral = neutralOf(restN, 1280, 720);
   // The jaw drops: every point below the upper inner lip moves down together.
   const lipY = restN[13][1];
   const lower = restN.map((p, i) => i).filter((i) => restN[i][1] > lipY + 1e-4);
@@ -296,7 +337,7 @@ test("the upper lip rises only a little when the mouth opens, measured from unde
   const canon = canonicalFace();
   const rig = buildRig(placed(canon, 0.3, 0.35, 0.3), 1280, 960);
   const rest = placed(canon, 0.4, 0.3, 0.2);
-  const neutral = shapeOf(rest, 1280, 720);
+  const neutral = neutralOf(rest, 1280, 720);
   const live = rest.map((p) => p.slice());
   live[13][1] -= 0.01; // the reader lifts the upper inner lip
   const out = poseRig(rig, live, 1280, 720, undefined, neutral);
@@ -356,4 +397,72 @@ test("body: when his wrist moves, the portrait's wrist moves with it; the face's
   });
   // With no shoulders seen, the body moves nothing.
   assert.equal(poseBody(rig, face, still, live, bodyAt([[15, 1, 1]]), grid), null);
+});
+
+test("best fit: finds a known turn, size and shift exactly", () => {
+  const head = canonicalHead().map(([x, y, z]) => [x * 1000, y * 1000, z * 1000]);
+  const moved = turned(canonicalHead(), 0.4, -0.2, 1000, 1000).map(([x, y, z]) => [x * 1000 * 1.3 + 40, y * 1000 * 1.3 - 25, z * 1000 * 1.3]);
+  const fit = bestFit(head, moved);
+  assert.ok(Math.abs(fit.s - 1.3) < 1e-6, `scale ${fit.s}`);
+  const angle = 2 * Math.acos(Math.min(1, fit.q[0]));
+  assert.ok(angle > 0.4 && angle < 0.6, `turn ${angle}`);
+  for (let i = 0; i < head.length; i += 37) {
+    const d = head[i].map((v, k) => v - fit.ca[k]);
+    const r = fit.R.map((row) => row[0] * d[0] + row[1] * d[1] + row[2] * d[2]);
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(fit.cb[k] + fit.s * r[k] - moved[i][k]) < 1e-6, `point ${i}`);
+  }
+});
+
+test("head turns: turning his head turns the portrait's own head the same way, at its own size", () => {
+  const w = 1280, h = 960, fw = 1280, fh = 720;
+  const head = canonicalHead();
+  const rig = buildRig(placed(head, 0.35, 0.33, 0.25), w, h); // the portrait
+  const rest = placed(otherFace(head), 0.45, 0.2, 0.1); // his face, another shape, elsewhere
+  const neutral = neutralOf(rest, fw, fh);
+  for (const [yaw, pitch] of [[0.35, 0], [-0.35, 0], [0, 0.25], [0, -0.25], [0.3, 0.2], [-0.25, -0.15]]) {
+    const live = turned(rest, yaw, pitch, fw, fh);
+    const depth = new Float32Array(rig.ref.length);
+    const out = poseRig(rig, live, fw, fh, undefined, neutral, depth);
+    // Where the portrait's own face goes when turned the same way about its own centre.
+    const want = turned(placed(head, 0.35, 0.33, 0.25), yaw, pitch, w, h);
+    let worst = 0;
+    for (let i = 0; i < 468; i++) worst = Math.max(worst, Math.abs(out[2 * i] - want[i][0] * w), Math.abs(out[2 * i + 1] - want[i][1] * h));
+    assert.ok(worst < 0.05, `yaw ${yaw} pitch ${pitch}: off by ${worst.toFixed(3)} pixels`);
+    // The face does not shrink as the head turns (the old reading measured size across the eyes, which narrows).
+    const span = (a, b) => Math.hypot(out[2 * a] - out[2 * b], out[2 * a + 1] - out[2 * b + 1]);
+    assert.ok(span(10, 152) > 0.9 * Math.hypot(rig.ref[10][0] - rig.ref[152][0], rig.ref[10][1] - rig.ref[152][1]) || pitch !== 0);
+    // The nose tip is nearer the camera than the cheeks at the side, so it hides the far cheek.
+    assert.ok(depth[1] < depth[234] && depth[1] < depth[454], `nose depth ${depth[1]}`);
+  }
+});
+
+test("head turns: past the limit the portrait holds at the limit instead of making up the hidden side", () => {
+  const w = 1280, h = 960;
+  const head = canonicalHead();
+  const rig = buildRig(placed(head, 0.35, 0.33, 0.25), w, h);
+  const rest = placed(head, 0.45, 0.2, 0.1);
+  const neutral = neutralOf(rest, 1280, 720);
+  const out = poseRig(rig, turned(rest, 1.2, 0, 1280, 720), 1280, 720, undefined, neutral);
+  const want = turned(placed(head, 0.35, 0.33, 0.25), TURN_LIMIT, 0, w, h);
+  let worst = 0;
+  for (let i = 0; i < 468; i++) worst = Math.max(worst, Math.abs(out[2 * i] - want[i][0] * w), Math.abs(out[2 * i + 1] - want[i][1] * h));
+  assert.ok(worst < 0.05, `off by ${worst}`);
+});
+
+test("head turns: talking while turned still opens the portrait's mouth, and the turn stays a turn", () => {
+  const w = 1280, h = 960, fw = 1280, fh = 720;
+  const head = canonicalHead();
+  const rig = buildRig(placed(head, 0.35, 0.33, 0.25), w, h);
+  const rest = placed(head, 0.45, 0.2, 0.1);
+  const neutral = neutralOf(rest, fw, fh);
+  const lipY = rest[13][1];
+  const talking = rest.map(([x, y, z]) => [x, y > lipY + 1e-4 ? y + 0.02 : y, z]); // the jaw drops
+  const live = turned(talking, 0.3, 0, fw, fh);
+  const out = poseRig(rig, live, fw, fh, undefined, neutral);
+  const gap = Math.hypot(out[2 * 14] - out[2 * 13], out[2 * 14 + 1] - out[2 * 13 + 1]);
+  const restGap = Math.hypot(rig.ref[14][0] - rig.ref[13][0], rig.ref[14][1] - rig.ref[13][1]);
+  assert.ok(gap > restGap + 5, `mouth gap ${gap} against ${restGap} at rest`);
+  // The nose tip moved the way the head turned, by about what a pure turn moves it.
+  const want = turned(placed(head, 0.35, 0.33, 0.25), 0.3, 0, w, h);
+  assert.ok(Math.abs(out[2] - want[1][0] * w) < 1, `nose tip x ${out[2]} against ${want[1][0] * w}`);
 });
