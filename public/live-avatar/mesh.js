@@ -221,6 +221,9 @@ export function buildRig(landmarks, w, h) {
     pts.push(p);
     return pts.length - 1;
   });
+  // Everything from here on (ring to edge, and the corners) is left out when
+  // the body is moving: the body backdrop draws that part instead.
+  const outerStart = faceTris.length;
   strip(prev, edge);
   const corners = [[0, 0], [w, 0], [w, h], [0, h]];
   for (let i = 0; i < edge.length; i++) {
@@ -251,6 +254,8 @@ export function buildRig(landmarks, w, h) {
     borderEnd,
     faceTris,
     mouthTris,
+    outerStart,
+    farRing: ring.filter((r) => r.follow === RINGS[RINGS.length - 1].follow).map((r) => r.index),
   };
 }
 
@@ -478,4 +483,151 @@ export class OneEuro {
     this.dx = null;
     this.t = null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// The body: shoulders, elbows, wrists and hips move the rest of the picture.
+// A thin-plate spline (Bookstein, 1989) carries the picture smoothly between
+// the points it is pinned to: the body points, the far ring around the face
+// (so the face and the body meet without a seam) and the picture's edge.
+// ---------------------------------------------------------------------------
+
+/** The pose points that move the body: shoulders, elbows, wrists, hips. */
+export const BODY_POINTS = [11, 12, 13, 14, 15, 16, 23, 24];
+export const BODY_SEEN = 0.5; // the pose reader's visibility a point needs to count
+export const BODY_REACH = 1.5; // how far a body point may move, in shoulder widths
+
+const tpsU = (r2) => (r2 < 1e-12 ? 0 : r2 * Math.log(r2));
+
+/**
+ * A thin-plate spline through n pinned points: src[i] goes to dst[i], and
+ * everything else follows smoothly. Returns f(x, y) -> [x', y'].
+ */
+export function thinPlate(src, dst) {
+  const n = src.length;
+  const m = n + 3;
+  // Scale the coordinates near 1 so the solve keeps its precision.
+  let sx = 0, sy = 0;
+  for (const [x, y] of src) { sx += x; sy += y; }
+  sx /= n; sy /= n;
+  let sc = 0;
+  for (const [x, y] of src) sc = Math.max(sc, Math.abs(x - sx), Math.abs(y - sy));
+  sc = sc || 1;
+  const P = src.map(([x, y]) => [(x - sx) / sc, (y - sy) / sc]);
+  const A = Array.from({ length: m }, () => new Float64Array(m + 2));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const dx = P[i][0] - P[j][0], dy = P[i][1] - P[j][1];
+      A[i][j] = tpsU(dx * dx + dy * dy);
+    }
+    A[i][i] += 1e-9;
+    A[i][n] = 1; A[i][n + 1] = P[i][0]; A[i][n + 2] = P[i][1];
+    A[n][i] = 1; A[n + 1][i] = P[i][0]; A[n + 2][i] = P[i][1];
+    A[i][m] = dst[i][0]; A[i][m + 1] = dst[i][1];
+  }
+  // Gaussian elimination with partial pivoting, both right-hand sides at once.
+  for (let c = 0; c < m; c++) {
+    let piv = c;
+    for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+    [A[c], A[piv]] = [A[piv], A[c]];
+    const d = A[c][c];
+    if (Math.abs(d) < 1e-14) throw new Error("the body points are too close together to pin");
+    for (let r = 0; r < m; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / d;
+      if (f === 0) continue;
+      for (let k = c; k < m + 2; k++) A[r][k] -= f * A[c][k];
+    }
+  }
+  const wx = new Float64Array(m), wy = new Float64Array(m);
+  for (let i = 0; i < m; i++) { wx[i] = A[i][m] / A[i][i]; wy[i] = A[i][m + 1] / A[i][i]; }
+  return (x, y) => {
+    const px = (x - sx) / sc, py = (y - sy) / sc;
+    let ox = wx[n] + wx[n + 1] * px + wx[n + 2] * py;
+    let oy = wy[n] + wy[n + 1] * px + wy[n + 2] * py;
+    for (let i = 0; i < n; i++) {
+      const dx = px - P[i][0], dy = py - P[i][1];
+      const u = tpsU(dx * dx + dy * dy);
+      ox += wx[i] * u;
+      oy += wy[i] * u;
+    }
+    return [ox, oy];
+  };
+}
+
+/** A grid of points over the whole picture, and its triangles. */
+export function bodyGrid(w, h, nx = 40, ny = 30) {
+  const pts = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) pts.push([(i / nx) * w, (j / ny) * h]);
+  const tris = [];
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+      tris.push([a, b, c], [b, d, c]);
+    }
+  }
+  return { pts, tris, uv: pts.map(([x, y]) => [x / w, y / h]) };
+}
+
+/** The pose reader's body points in pixels, with their visibility. */
+export function bodyPixels(body, w, h) {
+  return { pts: body.landmarks.map((p) => [p[0] * w, p[1] * h]), seen: body.visibility };
+}
+
+/** Shoulder width in pixels, or 0 when either shoulder is not seen. */
+export function shoulderWidth(b) {
+  if (!(b.seen[11] >= BODY_SEEN && b.seen[12] >= BODY_SEEN)) return 0;
+  return Math.hypot(b.pts[11][0] - b.pts[12][0], b.pts[11][1] - b.pts[12][1]);
+}
+
+/**
+ * Where every grid point goes, for one live reading of the body.
+ * @param {object} rig from buildRig
+ * @param {Float32Array} faceTargets this frame's poseRig result (the far ring is read from it)
+ * @param {object} still bodyPixels of the portrait's body
+ * @param {object} live bodyPixels of his live body
+ * @param {object} rest bodyPixels of his live body when he squared up
+ * @param {object} grid from bodyGrid
+ * @param {Float32Array} [out] reused buffer, 2 numbers per grid point
+ * @returns the grid targets, or null when no body point can move the picture
+ */
+export function poseBody(rig, faceTargets, still, live, rest, grid, out) {
+  const target = out && out.length === grid.pts.length * 2 ? out : new Float32Array(grid.pts.length * 2);
+  const sw = shoulderWidth(still), rw = shoulderWidth(rest);
+  if (!sw || !rw) return null;
+  const k = sw / rw;
+  const src = [], dst = [];
+  let moving = 0;
+  for (const i of BODY_POINTS) {
+    if (!(still.seen[i] >= BODY_SEEN && rest.seen[i] >= BODY_SEEN && live.seen[i] >= BODY_SEEN)) continue;
+    let dx = (live.pts[i][0] - rest.pts[i][0]) * k, dy = (live.pts[i][1] - rest.pts[i][1]) * k;
+    const far = Math.hypot(dx, dy) / (BODY_REACH * sw);
+    if (far > 1) { dx /= far; dy /= far; }
+    src.push(still.pts[i]);
+    dst.push([still.pts[i][0] + dx, still.pts[i][1] + dy]);
+    moving++;
+  }
+  if (!moving) return null;
+  for (const i of rig.farRing) {
+    src.push(rig.ref[i]);
+    dst.push([faceTargets[2 * i], faceTargets[2 * i + 1]]);
+  }
+  const { w, h } = rig;
+  const steps = 8;
+  for (let t = 0; t < steps; t++) {
+    const f = t / steps;
+    for (const p of [[f * w, 0], [w, f * h], [w - f * w, h], [0, h - f * h]]) {
+      src.push(p);
+      dst.push(p);
+    }
+  }
+  const f = thinPlate(src, dst);
+  for (let i = 0; i < grid.pts.length; i++) {
+    const [gx, gy] = grid.pts[i];
+    const [x, y] = f(gx, gy);
+    // Points on the picture's edge slide along it at most, never off it.
+    target[2 * i] = gx === 0 || gx === w ? gx : Math.min(w, Math.max(0, x));
+    target[2 * i + 1] = gy === 0 || gy === h ? gy : Math.min(h, Math.max(0, y));
+  }
+  return target;
 }

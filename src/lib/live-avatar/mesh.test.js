@@ -23,6 +23,9 @@ import {
   RINGS,
   roomAround,
   shapeOf,
+  thinPlate,
+  bodyGrid,
+  poseBody,
   toPixels,
   turnAmount,
 } from "../../../public/live-avatar/mesh.js";
@@ -300,4 +303,57 @@ test("the upper lip rises only a little when the mouth opens, measured from unde
   const full = (0.01 * 720 * rig.size) / neutral.size; // what a full rise would be in the portrait
   const rise = rig.ref[13][1] - out[2 * 13 + 1];
   assert.ok(rise > 0 && Math.abs(rise - full * 0.35) < full * 0.05, `rose ${rise}, a full rise is ${full}`);
+});
+
+test("thin-plate spline: passes through every pinned point, and pins in place leave everything in place", () => {
+  const src = [[100, 80], [400, 120], [250, 300], [60, 420], [500, 460], [320, 40]];
+  const dst = src.map(([x, y], i) => [x + (i % 2 ? 15 : -9), y + (i % 3) * 7]);
+  const f = thinPlate(src, dst);
+  src.forEach((p, i) => {
+    const [x, y] = f(p[0], p[1]);
+    assert.ok(Math.abs(x - dst[i][0]) < 1e-6 && Math.abs(y - dst[i][1]) < 1e-6, `pin ${i}`);
+  });
+  const g = thinPlate(src, src);
+  for (const [x, y] of [[10, 10], [333, 222], [480, 90]]) {
+    const [a, b] = g(x, y);
+    assert.ok(Math.abs(a - x) < 1e-6 && Math.abs(b - y) < 1e-6);
+  }
+});
+
+/** A body as the pose reader gives it: 33 points; only the ones named here are seen. */
+function bodyAt(points) {
+  const pts = Array.from({ length: 33 }, () => [0, 0]);
+  const seen = new Array(33).fill(0);
+  for (const [i, x, y] of points) { pts[i] = [x, y]; seen[i] = 0.99; }
+  return { pts, seen };
+}
+
+test("body: when his wrist moves, the portrait's wrist moves with it; the face's ring and the edge stay pinned", () => {
+  const canon = canonicalFace();
+  const w = 1280, h = 960;
+  const rig = buildRig(placed(canon, 0.25, 0.375, 0.08), w, h);
+  const still = bodyAt([[11, 820, 560], [12, 460, 560], [13, 900, 760], [14, 380, 760], [15, 860, 900], [16, 420, 900]]);
+  const rest = bodyAt([[11, 700, 500], [12, 500, 500], [13, 740, 620], [14, 460, 620], [15, 720, 700], [16, 480, 700]]);
+  const live = bodyAt([[11, 700, 500], [12, 500, 500], [13, 740, 620], [14, 460, 620], [15, 720, 640], [16, 480, 700]]); // right wrist up 60
+  const grid = bodyGrid(w, h);
+  const face = Float32Array.from(rig.ref.flat());
+  const out = poseBody(rig, face, still, live, rest, grid);
+  assert.ok(out, "the body did not move the picture");
+  const k = 360 / 200; // the portrait's shoulders over his
+  // The grid point nearest the portrait's wrist rises by about the right amount.
+  let best = 0, bestD = Infinity;
+  grid.pts.forEach(([x, y], i) => { const d = Math.hypot(x - 860, y - 900); if (d < bestD) { bestD = d; best = i; } });
+  assert.ok(grid.pts[best][1] - out[2 * best + 1] > 60 * k * 0.5, "the wrist did not rise");
+  // The far ring around the face is exactly where the face put it.
+  for (const i of rig.farRing) {
+    const gi = grid.pts.findIndex(([x, y]) => x === rig.ref[i][0] && y === rig.ref[i][1]);
+    if (gi >= 0) assert.ok(Math.abs(out[2 * gi] - face[2 * i]) < 1e-3);
+  }
+  // Edge points stay on the edge.
+  grid.pts.forEach(([x, y], i) => {
+    if (x === 0 || x === w) assert.equal(out[2 * i], x);
+    if (y === 0 || y === h) assert.equal(out[2 * i + 1], y);
+  });
+  // With no shoulders seen, the body moves nothing.
+  assert.equal(poseBody(rig, face, still, live, bodyAt([[15, 1, 1]]), grid), null);
 });

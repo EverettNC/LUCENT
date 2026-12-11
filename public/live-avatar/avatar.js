@@ -13,7 +13,7 @@
  * The geometry is in mesh.js; this file is the camera, the reader, the stills,
  * the drawing (WebGL) and the recording.
  */
-import { buildRig, INNER_LIPS, mouthGap, mouthUv, OneEuro, poseRig, roomAround, shapeOf, toPixels, turnAmount } from "./mesh.js";
+import { bodyGrid, bodyPixels, buildRig, INNER_LIPS, mouthGap, poseBody, mouthUv, OneEuro, poseRig, roomAround, shapeOf, toPixels, turnAmount } from "./mesh.js";
 
 const BASE = "/mediapipe";
 const FILES = {
@@ -21,6 +21,7 @@ const FILES = {
   wasmLoader: `${BASE}/wasm/vision_wasm_internal.js`,
   wasmBinary: `${BASE}/wasm/vision_wasm_internal.wasm`,
   faceModel: `${BASE}/models/face_landmarker.task`,
+  poseModel: `${BASE}/models/pose_landmarker_lite.task`,
 };
 // A still is drawn at most this wide or tall: plenty for a face, and light on the iMac's 4 GB card.
 const STILL_MAX = 1280;
@@ -37,7 +38,7 @@ const el = {
   start: $("start"), takeFace: $("takeFace"), takeMouth: $("takeMouth"), portrait: $("portrait"),
   keep: $("keep"), square: $("square"), forget: $("forget"), view: $("view"), record: $("record"), mirror: $("mirror"), hear: $("hear"),
   stage: $("stage"), cam: $("cam"), canvas: $("avatar"), camEmpty: $("camEmpty"), avEmpty: $("avEmpty"),
-  delegate: $("delegate"), faceSeen: $("faceSeen"), fps: $("fps"), ms: $("ms"), mouthState: $("mouthState"), say: $("say"),
+  delegate: $("delegate"), faceSeen: $("faceSeen"), fps: $("fps"), ms: $("ms"), mouthState: $("mouthState"), bodyState: $("bodyState"), say: $("say"),
 };
 const say = (text) => {
   el.say.textContent = text;
@@ -63,7 +64,7 @@ async function missingFiles() {
   return missing;
 }
 
-let reader = null; // { landmarker, delegate }
+let reader = null; // { landmarker, pose, delegate, poseDelegate, poseReason }
 let lastTs = 0;
 
 async function openReader() {
@@ -71,32 +72,52 @@ async function openReader() {
   if (missing.length) throw new Error(`Lucent's reader files are missing: ${missing.join("; ")}`);
   const vision = await import(FILES.bundle);
   const fileset = await vision.FilesetResolver.forVisionTasks(`${BASE}/wasm`);
-  const errors = [];
-  for (const delegate of ["GPU", "CPU"]) {
-    try {
-      const landmarker = await vision.FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: FILES.faceModel, delegate },
-        runningMode: "VIDEO",
-        numFaces: 1,
-      });
-      return { landmarker, delegate };
-    } catch (err) {
-      errors.push(`${delegate}: ${err.message || err}`);
+  const make = async (create) => {
+    const errors = [];
+    for (const delegate of ["GPU", "CPU"]) {
+      try {
+        return { task: await create(delegate), delegate };
+      } catch (err) {
+        errors.push(`${delegate}: ${err.message || err}`);
+      }
     }
-  }
-  throw new Error(`the face reader did not start (${errors.join("; ")})`);
+    return { task: null, delegate: null, reason: errors.join("; ") };
+  };
+  const face = await make((delegate) => vision.FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: FILES.faceModel, delegate },
+    runningMode: "VIDEO",
+    numFaces: 1,
+  }));
+  if (!face.task) throw new Error(`the face reader did not start (${face.reason})`);
+  // The body: Lucent's own lite pose model, the same one Lucent's reader runs.
+  const pose = await make((delegate) => vision.PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: FILES.poseModel, delegate },
+    runningMode: "VIDEO",
+    numPoses: 1,
+  }));
+  return { landmarker: face.task, delegate: face.delegate, pose: pose.task, poseDelegate: pose.delegate, poseReason: pose.reason || null };
 }
 
 /** Read one frame. MediaPipe's VIDEO mode needs strictly rising timestamps. */
-function read(source) {
-  let ts = performance.now();
-  if (ts <= lastTs) ts = lastTs + 0.001;
-  lastTs = ts;
+function read(source, withBody = true) {
+  const next = () => {
+    let ts = performance.now();
+    if (ts <= lastTs) ts = lastTs + 0.001;
+    lastTs = ts;
+    return ts;
+  };
   const t0 = performance.now();
-  const result = reader.landmarker.detectForVideo(source, ts);
-  const ms = performance.now() - t0;
+  const result = reader.landmarker.detectForVideo(source, next());
   const faces = (result.faceLandmarks || []).map((pts) => pts.map((p) => [p.x, p.y, p.z]));
-  return { faces, ms };
+  let bodies = [];
+  if (withBody && reader.pose) {
+    const pr = reader.pose.detectForVideo(source, next());
+    bodies = (pr.landmarks || []).map((pts) => ({
+      landmarks: pts.map((p) => [p.x, p.y, p.z]),
+      visibility: pts.map((p) => (Number.isFinite(p.visibility) ? p.visibility : 0)),
+    }));
+  }
+  return { faces, bodies, ms: performance.now() - t0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +185,10 @@ const draw = gl ? {
   faceIdx: gl.createBuffer(),
   mouthIdx: gl.createBuffer(),
   upperLip: gl.createBuffer(),
+  gridPos: gl.createBuffer(),
+  gridUv: gl.createBuffer(),
+  gridIdx: gl.createBuffer(),
+  gridCount: 0,
   faceTex: gl.createTexture(),
   mouthTex: gl.createTexture(),
   faceCount: 0,
@@ -203,6 +228,18 @@ function setRig(rig, image) {
   gl.bindBuffer(gl.ARRAY_BUFFER, draw.upperLip);
   gl.bufferData(gl.ARRAY_BUFFER, weight, gl.STATIC_DRAW);
   draw.faceCount = rig.faceTris.length * 3;
+  draw.innerCount = rig.outerStart * 3;
+  // The body backdrop: a grid over the whole still, moved by the body points.
+  const grid = bodyGrid(rig.w, rig.h);
+  state.grid = grid;
+  state.gridTargets = Float32Array.from(grid.pts.flat());
+  gl.bindBuffer(gl.ARRAY_BUFFER, draw.gridPos);
+  gl.bufferData(gl.ARRAY_BUFFER, state.gridTargets, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, draw.gridUv);
+  gl.bufferData(gl.ARRAY_BUFFER, flat(grid.uv), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.gridIdx);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from(grid.tris.flat()), gl.STATIC_DRAW);
+  draw.gridCount = grid.tris.length * 3;
   draw.mouthCount = rig.mouthTris.length * 3;
 }
 
@@ -212,10 +249,27 @@ function setMouth(uv, image) {
   gl.bufferData(gl.ARRAY_BUFFER, flat(uv), gl.STATIC_DRAW);
 }
 
-function render(rig, targets, withTeeth) {
+function render(rig, targets, withTeeth, gridTargets) {
   gl.viewport(0, 0, rig.w, rig.h);
   gl.clearColor(0.035, 0.035, 0.043, 1);
   gl.clear(gl.COLOR_BUFFER_BIT);
+  if (gridTargets) {
+    // The body first: the whole still through the grid the body points moved.
+    gl.useProgram(draw.tex);
+    gl.uniform2f(gl.getUniformLocation(draw.tex, "uSize"), rig.w, rig.h);
+    gl.uniform1i(gl.getUniformLocation(draw.tex, "uTex"), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, draw.faceTex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, draw.gridPos);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, gridTargets);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, draw.gridUv);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.gridIdx);
+    gl.drawElements(gl.TRIANGLES, draw.gridCount, gl.UNSIGNED_SHORT, 0);
+  }
   gl.bindBuffer(gl.ARRAY_BUFFER, draw.pos);
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, targets);
   gl.enableVertexAttribArray(0);
@@ -231,7 +285,9 @@ function render(rig, targets, withTeeth) {
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.faceIdx);
-  gl.drawElements(gl.TRIANGLES, draw.faceCount, gl.UNSIGNED_SHORT, 0);
+  // With the body moving, the face and its rings sit on the body; without it,
+  // the face's own triangles reach the picture's edge.
+  gl.drawElements(gl.TRIANGLES, gridTargets ? draw.innerCount : draw.faceCount, gl.UNSIGNED_SHORT, 0);
 
   // The inside of the mouth: his own teeth from the open-mouth still, or dark.
   const p = withTeeth ? draw.tex : draw.dark;
@@ -278,6 +334,11 @@ const state = {
   portrait: null, // the portrait's file name, when the avatar's face is a portrait
   neutral: null, // his own live face at rest (shapeOf), so the still moves by what his face does beyond it
   squareNext: false, // square up on the next good frame
+  bodyStill: null, // bodyPixels of the still's body
+  bodyRest: null, // bodyPixels of his live body when he squared up
+  grid: null,
+  gridTargets: null,
+  bodySmoother: new OneEuro(),
 };
 
 /** A frame or picture, drawn at most STILL_MAX on its long side. */
@@ -292,7 +353,7 @@ function stillFrom(source, w, h) {
 
 /** Read one still and say plainly if it will not do. */
 function readStill(canvas, want) {
-  const { faces } = read(canvas);
+  const { faces, bodies } = read(canvas);
   if (faces.length !== 1) return { error: faces.length ? "More than one face is in the picture." : "No face was found in the picture." };
   const lm = faces[0];
   const px = toPixels(lm, canvas.width, canvas.height);
@@ -305,7 +366,7 @@ function readStill(canvas, want) {
     const tight = roomAround(lm, canvas.width, canvas.height);
     if (tight) return { error: tight };
   }
-  return { landmarks: lm, gap };
+  return { landmarks: lm, gap, body: bodies[0] || null };
 }
 
 /**
@@ -353,9 +414,11 @@ async function usePortrait(blob, name) {
     return false;
   }
   const roomy = withRoom(still, got.landmarks);
-  useFaceStill(roomy.canvas, roomy.landmarks);
+  const body = reader.pose ? read(roomy.canvas).bodies[0] || null : null;
+  useFaceStill(roomy.canvas, roomy.landmarks, body);
   state.portrait = name;
   state.neutral = null;
+  state.bodyRest = null;
   state.squareNext = true;
   // A portrait with the mouth open already shows his teeth: use them inside the mouth.
   if (got.gap > CLOSED) useMouthStill(roomy.canvas, roomy.landmarks);
@@ -378,8 +441,11 @@ async function portraitFromFolder() {
   return null;
 }
 
-function useFaceStill(canvas, landmarks) {
+function useFaceStill(canvas, landmarks, body = null) {
   const rig = buildRig(landmarks, canvas.width, canvas.height);
+  state.bodyStill = body ? bodyPixels(body, canvas.width, canvas.height) : null;
+  state.bodyRest = state.bodyStill; // a camera still is his own body at rest; a portrait waits for squaring up
+  state.bodySmoother.reset();
   state.faceStill = { canvas, landmarks };
   state.rig = rig;
   state.targets = Float32Array.from(rig.ref.flat());
@@ -391,7 +457,7 @@ function useFaceStill(canvas, landmarks) {
   setRig(rig, canvas);
   // A mouth still belongs with the face it was taken with.
   state.mouthStill = null;
-  el.mouthState.textContent = "plain";
+  el.mouthState.textContent = "drawn";
   el.avEmpty.hidden = true;
   el.takeMouth.disabled = !state.stream;
   el.keep.disabled = false;
@@ -410,7 +476,7 @@ el.takeFace.addEventListener("click", () => {
   const still = stillFrom(el.cam, el.cam.videoWidth, el.cam.videoHeight);
   const got = readStill(still, "closed");
   if (got.error) return say(got.error);
-  useFaceStill(still, got.landmarks);
+  useFaceStill(still, got.landmarks, got.body);
   state.portrait = null;
   say("Face taken. Talk, and the avatar moves with you. For your own teeth inside the mouth, press Take my open mouth.");
 });
@@ -544,7 +610,7 @@ el.start.addEventListener("click", async () => {
 function loop() {
   if (!state.stream) return;
   if (el.cam.readyState >= 2 && el.cam.videoWidth) {
-    const { faces, ms } = read(el.cam);
+    const { faces, bodies, ms } = read(el.cam, !!state.bodyStill);
     el.ms.textContent = ms.toFixed(1);
     el.faceSeen.textContent = faces.length ? "seen" : "none";
     if (faces.length && state.rig) {
@@ -554,6 +620,8 @@ function loop() {
         const px = toPixels(faces[0], vw, vh);
         if (Math.abs(turnAmount(px)) < STRAIGHT_ON && mouthGap(px) < CLOSED) {
           state.neutral = shapeOf(faces[0], vw, vh);
+          state.bodyRest = bodies[0] ? bodyPixels(bodies[0], vw, vh) : null;
+          state.bodySmoother.reset();
           state.squareNext = false;
           state.smoother.reset();
           say("Squared up to your face. Move, turn and talk, and the avatar moves with you. Press Square up again any time.");
@@ -562,7 +630,17 @@ function loop() {
       if (state.neutral) {
         const raw = poseRig(state.rig, faces[0], vw, vh, state.targets, state.neutral);
         const steady = state.smoother.filter(raw, performance.now());
-        render(state.rig, steady, !!state.mouthStill);
+        let body = null;
+        if (state.bodyStill && state.bodyRest && bodies[0]) {
+          try {
+            const moved = poseBody(state.rig, steady, state.bodyStill, bodyPixels(bodies[0], vw, vh), state.bodyRest, state.grid, state.gridTargets);
+            if (moved) body = state.bodySmoother.filter(moved, performance.now());
+          } catch (err) {
+            body = null; // body points too close to pin this frame; the face still moves
+          }
+        }
+        el.bodyState.textContent = !reader.pose ? "no reader" : !state.bodyStill ? "not in the still" : body ? "moving" : "still";
+        render(state.rig, steady, !!state.mouthStill, body);
       }
     }
     state.frames++;
