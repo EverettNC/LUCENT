@@ -13,7 +13,7 @@
  * The geometry is in mesh.js; this file is the camera, the reader, the stills,
  * the drawing (WebGL) and the recording.
  */
-import { buildRig, mouthGap, mouthUv, OneEuro, poseRig, roomAround, shapeOf, toPixels, turnAmount } from "./mesh.js";
+import { buildRig, INNER_LIPS, mouthGap, mouthUv, OneEuro, poseRig, roomAround, shapeOf, toPixels, turnAmount } from "./mesh.js";
 
 const BASE = "/mediapipe";
 const FILES = {
@@ -110,10 +110,19 @@ void main() { vUv = aUv; gl_Position = vec4(aPos.x / uSize.x * 2.0 - 1.0, 1.0 - 
 const FS_TEX = `
 precision mediump float; uniform sampler2D uTex; varying vec2 vUv;
 void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }`;
-// The inside of the mouth before an open-mouth still is taken: dark, as a mouth is.
+// The inside of the mouth before an open-mouth still is taken: a mouth's own
+// shadow, warm near the lips and darkest toward the back. uMouth is the
+// mouth's centre and half its width and height on the canvas, each frame.
 const FS_DARK = `
-precision mediump float; varying vec2 vUv;
-void main() { gl_FragColor = vec4(0.09, 0.03, 0.035, 1.0); }`;
+precision mediump float; varying vec2 vUv; uniform vec4 uMouth; uniform vec2 uCanvas;
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uCanvas.y - gl_FragCoord.y);
+  vec2 d = (p - uMouth.xy) / max(uMouth.zw, vec2(1.0));
+  float r = clamp(length(d), 0.0, 1.0);
+  vec3 back = vec3(0.035, 0.012, 0.014);
+  vec3 lip = vec3(0.30, 0.10, 0.10);
+  gl_FragColor = vec4(mix(back, lip, smoothstep(0.35, 1.0, r)), 1.0);
+}`;
 
 function program(fs) {
   const p = gl.createProgram();
@@ -206,6 +215,18 @@ function render(rig, targets, withTeeth) {
   const p = withTeeth ? draw.tex : draw.dark;
   gl.useProgram(p);
   gl.uniform2f(gl.getUniformLocation(p, "uSize"), rig.w, rig.h);
+  if (!withTeeth) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const i of INNER_LIPS) {
+      const x = targets[2 * i], y = targets[2 * i + 1];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    gl.uniform4f(gl.getUniformLocation(p, "uMouth"), (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2);
+    gl.uniform2f(gl.getUniformLocation(p, "uCanvas"), rig.w, rig.h);
+  }
   if (withTeeth) {
     gl.uniform1i(gl.getUniformLocation(p, "uTex"), 0);
     gl.bindTexture(gl.TEXTURE_2D, draw.mouthTex);
@@ -548,6 +569,10 @@ el.view.addEventListener("click", () => {
   el.view.textContent = solo ? "Side by side" : "Avatar only";
 });
 el.mirror.addEventListener("change", () => el.stage.classList.toggle("mirrored", el.mirror.checked));
+el.canvas.addEventListener("dblclick", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else el.canvas.parentElement.requestFullscreen();
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "f" && !e.metaKey && !e.ctrlKey && e.target === document.body) {
     if (document.fullscreenElement) document.exitFullscreen();
