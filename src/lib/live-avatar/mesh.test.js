@@ -288,3 +288,16 @@ test("square up: when he moves, tilts, leans in and talks, the portrait follows 
     assert.ok(out[2 * 14 + 1] - out[2 * 13 + 1] > rig.ref[14][1] - rig.ref[13][1] + 2);
   }
 });
+
+test("the upper lip rises only a little when the mouth opens, measured from under the nose", () => {
+  const canon = canonicalFace();
+  const rig = buildRig(placed(canon, 0.3, 0.35, 0.3), 1280, 960);
+  const rest = placed(canon, 0.4, 0.3, 0.2);
+  const neutral = shapeOf(rest, 1280, 720);
+  const live = rest.map((p) => p.slice());
+  live[13][1] -= 0.01; // the reader lifts the upper inner lip
+  const out = poseRig(rig, live, 1280, 720, undefined, neutral);
+  const full = (0.01 * 720 * rig.size) / neutral.size; // what a full rise would be in the portrait
+  const rise = rig.ref[13][1] - out[2 * 13 + 1];
+  assert.ok(rise > 0 && Math.abs(rise - full * 0.35) < full * 0.05, `rose ${rise}, a full rise is ${full}`);
+});

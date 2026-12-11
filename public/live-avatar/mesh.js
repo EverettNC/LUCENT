@@ -19,6 +19,15 @@ import { FACE_TRIANGLES } from "./face-triangles.js";
 
 // MediaPipe Face Mesh indices. Inner edge of the lips, in order around the mouth.
 export const INNER_LIPS = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
+// The upper lip (inner edge, then outer edge, corners left out). When a mouth
+// opens the jaw does the moving and the upper lip barely rises; the reader
+// tends to lift it, which stretches a portrait's lip up into the moustache, so
+// its upward movement is carried at UPPER_LIP_RISE.
+export const UPPER_LIP = [191, 80, 81, 82, 13, 312, 311, 310, 415, 185, 40, 39, 37, 0, 267, 269, 270, 409];
+export const UPPER_LIP_RISE = 0.35;
+const UPPER_SET = new Set(UPPER_LIP);
+// The point just under the nose, which the upper lip's rise is measured from.
+const UNDER_NOSE = 2;
 // The outline of the face, in order around it.
 export const FACE_OVAL = [
   10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
@@ -355,9 +364,17 @@ export function poseRig(rig, live, fw, fh, out, neutral) {
     return [cx + tx * slide + g * ((x - cx) * c - (y - cy) * s), cy + ty * slide + g * ((x - cx) * s + (y - cy) * c)];
   };
   const count = Math.min(rig.nFace, L.pts.length, N.pts.length);
+  const upper = UPPER_SET;
+  const anchorEy = count > UNDER_NOSE ? (L.pts[UNDER_NOSE][1] - N.pts[UNDER_NOSE][1]) * rig.size : 0;
   for (let i = 0; i < count; i++) {
     // What his face does beyond rest, in the still's size and the still's own tilt.
-    const ex = (L.pts[i][0] - N.pts[i][0]) * rig.size, ey = (L.pts[i][1] - N.pts[i][1]) * rig.size;
+    const ex = (L.pts[i][0] - N.pts[i][0]) * rig.size;
+    let ey = (L.pts[i][1] - N.pts[i][1]) * rig.size;
+    if (upper.has(i)) {
+      // Measured from under the nose, so the lip keeps moving with the face.
+      const rel = ey - anchorEy;
+      if (rel < 0) ey = anchorEy + rel * UPPER_LIP_RISE;
+    }
     const x = rig.ref[i][0] - cx + ex * ca - ey * sa;
     const y = rig.ref[i][1] - cy + ex * sa + ey * ca;
     target[2 * i] = cx + tx + grow * (x * ct - y * st);

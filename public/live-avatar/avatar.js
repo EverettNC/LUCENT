@@ -110,18 +110,33 @@ void main() { vUv = aUv; gl_Position = vec4(aPos.x / uSize.x * 2.0 - 1.0, 1.0 - 
 const FS_TEX = `
 precision mediump float; uniform sampler2D uTex; varying vec2 vUv;
 void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }`;
-// The inside of the mouth before an open-mouth still is taken: a mouth's own
-// shadow, warm near the lips and darkest toward the back. uMouth is the
-// mouth's centre and half its width and height on the canvas, each frame.
+// The inside of the mouth before an open-mouth still of his own teeth is taken:
+// drawn, not photographed. vUv.x is 1 along the upper inner lip and 0 along the
+// lower one, carried across each mouth triangle, so it follows the lips' curve.
+// uMouth is the mouth's centre and half its width and height on the canvas.
+// A row of upper teeth hangs from the upper lip (never taller than a share of
+// the mouth's width), the tongue lies along the bottom, and the back is dark.
 const FS_DARK = `
 precision mediump float; varying vec2 vUv; uniform vec4 uMouth; uniform vec2 uCanvas;
 void main() {
   vec2 p = vec2(gl_FragCoord.x, uCanvas.y - gl_FragCoord.y);
-  vec2 d = (p - uMouth.xy) / max(uMouth.zw, vec2(1.0));
-  float r = clamp(length(d), 0.0, 1.0);
-  vec3 back = vec3(0.035, 0.012, 0.014);
-  vec3 lip = vec3(0.30, 0.10, 0.10);
-  gl_FragColor = vec4(mix(back, lip, smoothstep(0.35, 1.0, r)), 1.0);
+  float u = (p.x - uMouth.x) / max(uMouth.z, 1.0);
+  float open = 2.0 * uMouth.w;
+  float fromTop = (1.0 - vUv.x) * open;
+  float side = smoothstep(0.55, 1.0, abs(u));
+  vec3 back = vec3(0.045, 0.014, 0.016);
+  vec3 c = mix(back, vec3(0.20, 0.06, 0.06), side);
+  // Tongue: low in the mouth, wide in the middle.
+  float tongue = smoothstep(0.42, 0.18, vUv.x) * (1.0 - smoothstep(0.55, 0.85, abs(u)));
+  c = mix(c, vec3(0.62, 0.26, 0.27) * (0.75 + 0.25 * (1.0 - vUv.x)), tongue * 0.9);
+  // Upper teeth: their height is set by the mouth's width, the gaps by their place.
+  float teethH = 0.11 * 2.0 * uMouth.z;
+  float teeth = (1.0 - smoothstep(teethH * 0.85, teethH, fromTop)) * (1.0 - smoothstep(0.6, 0.92, abs(u)));
+  float k = abs(fract(u * 3.2 + 0.5) - 0.5);
+  float gap = smoothstep(0.0, 0.07, k);
+  vec3 tooth = vec3(0.90, 0.88, 0.82) * (0.78 + 0.22 * gap) * (1.0 - 0.35 * abs(u));
+  c = mix(c, tooth, teeth);
+  gl_FragColor = vec4(c, 1.0);
 }`;
 
 function program(fs) {
@@ -148,6 +163,7 @@ const draw = gl ? {
   uvMouth: gl.createBuffer(),
   faceIdx: gl.createBuffer(),
   mouthIdx: gl.createBuffer(),
+  upperLip: gl.createBuffer(),
   faceTex: gl.createTexture(),
   mouthTex: gl.createTexture(),
   faceCount: 0,
@@ -180,6 +196,12 @@ function setRig(rig, image) {
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from(rig.faceTris.flat()), gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.mouthIdx);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from(rig.mouthTris.flat()), gl.STATIC_DRAW);
+  // 1 on the upper inner lip, 0 on the lower, a half at the corners.
+  const UPPER_INNER = new Set([191, 80, 81, 82, 13, 312, 311, 310, 415]);
+  const weight = new Float32Array(rig.ref.length * 2);
+  for (let i = 0; i < rig.ref.length; i++) weight[2 * i] = UPPER_INNER.has(i) ? 1 : i === 78 || i === 308 ? 0.5 : 0;
+  gl.bindBuffer(gl.ARRAY_BUFFER, draw.upperLip);
+  gl.bufferData(gl.ARRAY_BUFFER, weight, gl.STATIC_DRAW);
   draw.faceCount = rig.faceTris.length * 3;
   draw.mouthCount = rig.mouthTris.length * 3;
 }
@@ -231,7 +253,7 @@ function render(rig, targets, withTeeth) {
     gl.uniform1i(gl.getUniformLocation(p, "uTex"), 0);
     gl.bindTexture(gl.TEXTURE_2D, draw.mouthTex);
   }
-  gl.bindBuffer(gl.ARRAY_BUFFER, draw.uvMouth);
+  gl.bindBuffer(gl.ARRAY_BUFFER, withTeeth ? draw.uvMouth : draw.upperLip);
   gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.mouthIdx);
   gl.drawElements(gl.TRIANGLES, draw.mouthCount, gl.UNSIGNED_SHORT, 0);
