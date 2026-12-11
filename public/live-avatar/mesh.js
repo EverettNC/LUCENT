@@ -41,8 +41,8 @@ export const LIP_MID = [13, 14];
  * face's movement each one carries: the near ring follows most of it (hair,
  * ears, jaw line), the far ring a little, the picture's edge none. */
 export const RINGS = [
-  { scale: 1.35, follow: 0.75 },
-  { scale: 1.9, follow: 0.3 },
+  { scale: 1.35, follow: 0.75, turn: 0.6, room: 0.45 },
+  { scale: 1.9, follow: 0.3, turn: 0.2, room: 0.8 },
 ];
 
 /** Signed area times two; positive is counter-clockwise on screen (y down). */
@@ -78,6 +78,12 @@ export function faceCenter(px) {
   return [x / FACE_OVAL.length, y / FACE_OVAL.length];
 }
 
+/** The tilt of the line between the outer eye corners, in radians. */
+export function eyeAngle(px) {
+  const [a, b] = EYE_OUTER;
+  return Math.atan2(px[b][1] - px[a][1], px[b][0] - px[a][0]);
+}
+
 export function faceSize(px) {
   const [a, b] = EYE_OUTER;
   return Math.hypot(px[a][0] - px[b][0], px[a][1] - px[b][1]);
@@ -102,6 +108,24 @@ export function mouthGap(px) {
 }
 
 /**
+ * Is there room around the face in this still? Every outline point has to be
+ * inside the picture with space beyond it, or the rings have nowhere to go.
+ * Returns null when there is, or the reason in plain words.
+ */
+export function roomAround(landmarks, w, h) {
+  const face = toPixels(landmarks, w, h);
+  const center = faceCenter(face);
+  for (const k of FACE_OVAL) {
+    const rOval = Math.hypot(face[k][0] - center[0], face[k][1] - center[1]);
+    const e = toEdge(center, face[k], w, h);
+    if (rOval > 0.92 * Math.hypot(e[0] - center[0], e[1] - center[1])) {
+      return "The face reaches the edge of the picture. Keep your whole head in the picture with some space around it.";
+    }
+  }
+  return null;
+}
+
+/**
  * Build the rig from one still.
  * @param {Array<[number, number, number]>} landmarks normalized, 468 or 478 of them
  * @param {number} w still's width in pixels
@@ -109,6 +133,8 @@ export function mouthGap(px) {
  */
 export function buildRig(landmarks, w, h) {
   if (!landmarks || landmarks.length < 468) throw new Error(`a face needs at least 468 points, got ${landmarks ? landmarks.length : 0}`);
+  const tight = roomAround(landmarks, w, h);
+  if (tight) throw new Error(tight);
   const face = toPixels(landmarks, w, h);
   const nFace = face.length;
   const center = faceCenter(face);
@@ -149,7 +175,7 @@ export function buildRig(landmarks, w, h) {
   // Two rings outside the outline, then the picture's edge, each with one
   // point per outline point, joined strip by strip. Each ring point remembers
   // which outline point it grew from, so it can carry part of its movement.
-  const ring = []; // { index, oval, follow }
+  const ring = []; // { index, oval, follow, turn }
   let prev = FACE_OVAL.slice();
   const strip = (a, b) => {
     for (let i = 0; i < a.length; i++) {
@@ -157,15 +183,24 @@ export function buildRig(landmarks, w, h) {
       faceTris.push([a[i], a[j], b[i]], [a[j], b[j], b[i]]);
     }
   };
-  for (const { scale, follow } of RINGS) {
+  // A ring point sits on the line from the face's centre through its outline
+  // point, never past the picture's edge: where the picture is tight it moves
+  // in toward the outline, so the strips stay in order and never overlap.
+  const reach = FACE_OVAL.map((k) => {
+    const rOval = Math.hypot(face[k][0] - center[0], face[k][1] - center[1]);
+    const e = toEdge(center, face[k], w, h);
+    return { rOval, rEdge: Math.hypot(e[0] - center[0], e[1] - center[1]) };
+  });
+  for (let r = 0; r < RINGS.length; r++) {
+    const { scale, follow, turn, room } = RINGS[r];
     const cur = [];
-    for (const k of FACE_OVAL) {
-      const x = clamp(center[0] + (face[k][0] - center[0]) * scale, 0, w);
-      const y = clamp(center[1] + (face[k][1] - center[1]) * scale, 0, h);
-      ring.push({ index: pts.length, oval: k, follow });
+    FACE_OVAL.forEach((k, j) => {
+      const { rOval, rEdge } = reach[j];
+      const t = Math.min(scale, (rOval + room * (rEdge - rOval)) / (rOval || 1));
+      ring.push({ index: pts.length, oval: k, follow, turn });
       cur.push(pts.length);
-      pts.push([x, y]);
-    }
+      pts.push([center[0] + (face[k][0] - center[0]) * t, center[1] + (face[k][1] - center[1]) * t]);
+    });
     strip(prev, cur);
     prev = cur;
   }
@@ -199,6 +234,7 @@ export function buildRig(landmarks, w, h) {
     uv: pts.map(([x, y]) => [x / w, y / h]),
     center,
     size: faceSize(face),
+    angle: eyeAngle(face),
     ring,
     irises,
     borderStart,
@@ -271,17 +307,43 @@ export function poseRig(rig, live, fw, fh, out) {
     target[2 * i] = rig.center[0] + (px[i][0] - lc[0]) * k;
     target[2 * i + 1] = rig.center[1] + (px[i][1] - lc[1]) * k;
   }
-  // A still read with iris points and a live reading without them: the irises
-  // stay where the still had them, moved with the face.
-  for (let i = count; i < rig.nFace; i++) {
-    target[2 * i] = rig.ref[i][0];
-    target[2 * i + 1] = rig.ref[i][1];
+  // A still read with iris points and a live reading without them: each iris
+  // moves with its own eye opening, by the opening's average movement.
+  if (count < rig.nFace) {
+    for (const { iris, loop } of rig.irises) {
+      let dx = 0, dy = 0;
+      for (const i of loop) {
+        dx += target[2 * i] - rig.ref[i][0];
+        dy += target[2 * i + 1] - rig.ref[i][1];
+      }
+      dx /= loop.length;
+      dy /= loop.length;
+      for (let i = iris; i < iris + 5 && i < rig.nFace; i++) {
+        target[2 * i] = rig.ref[i][0] + dx;
+        target[2 * i + 1] = rig.ref[i][1] + dy;
+      }
+    }
+    for (let i = count; i < rig.nFace; i++) {
+      if (rig.irises.some(({ iris }) => i >= iris && i < iris + 5)) continue;
+      target[2 * i] = rig.ref[i][0];
+      target[2 * i + 1] = rig.ref[i][1];
+    }
   }
+  // The rings turn with the head by their share of its tilt, and carry their
+  // share of whatever the outline does beyond that tilt (jaw, cheeks, brow).
+  const tilt = eyeAngle(px) - rig.angle;
+  const [cx, cy] = rig.center;
+  const rot = (x, y, a) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
+  };
   for (const r of rig.ring) {
-    const dx = target[2 * r.oval] - rig.ref[r.oval][0];
-    const dy = target[2 * r.oval + 1] - rig.ref[r.oval][1];
-    target[2 * r.index] = rig.ref[r.index][0] + dx * r.follow;
-    target[2 * r.index + 1] = rig.ref[r.index][1] + dy * r.follow;
+    const [rx, ry] = rot(rig.ref[r.oval][0], rig.ref[r.oval][1], tilt);
+    const ex = target[2 * r.oval] - rx;
+    const ey = target[2 * r.oval + 1] - ry;
+    const [qx, qy] = rot(rig.ref[r.index][0], rig.ref[r.index][1], tilt * r.turn);
+    target[2 * r.index] = qx + ex * r.follow;
+    target[2 * r.index + 1] = qy + ey * r.follow;
   }
   for (let i = rig.borderStart; i < rig.borderEnd; i++) {
     target[2 * i] = rig.ref[i][0];

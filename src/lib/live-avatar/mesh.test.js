@@ -21,6 +21,7 @@ import {
   OneEuro,
   poseRig,
   RINGS,
+  roomAround,
   toPixels,
   turnAmount,
 } from "../../../public/live-avatar/mesh.js";
@@ -173,4 +174,73 @@ test("rig: with iris points, each eye opening is a fan around its own iris", () 
   live[468][0] -= 0.004;
   const out = poseRig(rig, live, 1280, 960);
   assert.ok(out[2 * 468] < rig.ref[468][0] - 2);
+});
+
+/** Every triangle that turns the other way after posing: a fold in the picture. */
+function folds(rig, out) {
+  const p = rig.ref.map((_, i) => [out[2 * i], out[2 * i + 1]]);
+  let n = 0;
+  for (const t of [...rig.faceTris, ...rig.mouthTris]) {
+    const a = area2(rig.ref, ...t), b = area2(p, ...t);
+    if (Math.abs(a) > 1e-6 && Math.sign(a) !== Math.sign(b)) n++;
+  }
+  return n;
+}
+
+test("pose: tilting the head up to 30 degrees either way folds no triangle", () => {
+  const canon = canonicalFace();
+  const w = 1280, h = 960;
+  const still = placed(canon, 0.6, 0.2, 0.15);
+  const rig = buildRig(still, w, h);
+  const [cx, cy] = rig.center;
+  for (const deg of [-30, -20, -10, 10, 20, 30]) {
+    const a = (deg * Math.PI) / 180;
+    const live = still.map(([x, y, z]) => {
+      const X = x * w - cx, Y = y * h - cy;
+      return [(cx + X * Math.cos(a) - Y * Math.sin(a)) / w, (cy + X * Math.sin(a) + Y * Math.cos(a)) / h, z];
+    });
+    const out = poseRig(rig, live, w, h);
+    assert.equal(folds(rig, out), 0, `${deg} degrees`);
+    // The face itself turns the whole way.
+    const eye = Math.atan2(out[2 * 263 + 1] - out[2 * 33 + 1], out[2 * 263] - out[2 * 33]);
+    assert.ok(Math.abs(eye - rig.angle - a) < 1e-3);
+  }
+});
+
+test("rig: a face close to the left or top edge still covers the picture exactly, with nothing folded", () => {
+  const canon = canonicalFace();
+  for (const [size, ox, oy] of [[0.45, 0.02, 0.5], [0.5, 0.25, 0.003], [0.7, 0.15, 0.15]]) {
+    const still = placed(canon, size, ox, oy);
+    assert.equal(roomAround(still, 1280, 960), null);
+    const rig = buildRig(still, 1280, 960);
+    let total = 0;
+    for (const [a, b, c] of [...rig.faceTris, ...rig.mouthTris]) total += Math.abs(area2(rig.ref, a, b, c)) / 2;
+    assert.ok(Math.abs(total - 1280 * 960) / (1280 * 960) < 1e-6, `${size},${ox},${oy}: ${total}`);
+    // Ring points in order along each line from the centre: outline, near ring, far ring, edge.
+    for (let j = 0; j < 36; j++) {
+      const r = (i) => Math.hypot(rig.ref[i][0] - rig.center[0], rig.ref[i][1] - rig.center[1]);
+      const oval = rig.ring[j].oval;
+      assert.ok(r(oval) < r(rig.ring[j].index) && r(rig.ring[j].index) < r(rig.ring[36 + j].index));
+      assert.ok(r(rig.ring[36 + j].index) <= r(rig.borderStart + j) + 1e-9);
+    }
+  }
+});
+
+test("rig: a face that reaches the edge of the picture is refused, with the reason", () => {
+  const still = placed(canonicalFace(), 0.5, 0.005, 0.2);
+  assert.match(roomAround(still, 1280, 960), /reaches the edge/);
+  assert.throws(() => buildRig(still, 1280, 960), /reaches the edge/);
+});
+
+test("pose: a 478-point still read live without iris points keeps each iris in its moving eye", () => {
+  const canon = canonicalFace();
+  const mid = (loop) => [0, 1, 2].map((k) => loop.reduce((s, i) => s + canon[i][k], 0) / loop.length);
+  const withIris = canon.concat([...Array(5).fill(mid(EYE_LOOPS[0])), ...Array(5).fill(mid(EYE_LOOPS[1]))]);
+  const rig = buildRig(placed(withIris, 0.6, 0.2, 0.15), 1280, 960);
+  const live = placed(canon, 0.6, 0.2, 0.15).map((p) => p.slice()); // 468 points only
+  for (const i of EYE_LOOPS[0]) live[i][1] += 0.01; // that eye's opening moves down
+  const out = poseRig(rig, live, 1280, 960);
+  const moved = rig.irises.find(({ loop }) => loop === EYE_LOOPS[0]);
+  assert.ok(moved, "no iris found in the first eye");
+  assert.ok(out[2 * moved.iris + 1] - rig.ref[moved.iris][1] > 3, "the iris stayed behind");
 });

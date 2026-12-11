@@ -13,7 +13,7 @@
  * The geometry is in mesh.js; this file is the camera, the reader, the stills,
  * the drawing (WebGL) and the recording.
  */
-import { buildRig, mouthGap, mouthUv, OneEuro, poseRig, toPixels, turnAmount } from "./mesh.js";
+import { buildRig, mouthGap, mouthUv, OneEuro, poseRig, roomAround, toPixels, turnAmount } from "./mesh.js";
 
 const BASE = "/mediapipe";
 const FILES = {
@@ -249,6 +249,10 @@ function readStill(canvas, want) {
   const gap = mouthGap(px);
   if (want === "closed" && gap > CLOSED) return { error: "The mouth is open. Close your mouth for the face still and take it again." };
   if (want === "open" && gap < OPEN) return { error: "The mouth is not open enough. Open wide enough to show your teeth and take it again." };
+  if (want === "closed") {
+    const tight = roomAround(lm, canvas.width, canvas.height);
+    if (tight) return { error: tight };
+  }
   return { landmarks: lm };
 }
 
