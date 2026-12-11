@@ -13,7 +13,7 @@
  * The geometry is in mesh.js; this file is the camera, the reader, the stills,
  * the drawing (WebGL) and the recording.
  */
-import { bodyGrid, bodyPixels, buildRig, INNER_LIPS, mouthGap, poseBody, mouthUv, OneEuro, poseRig, roomAround, shapeOf, toPixels, turnAmount } from "./mesh.js";
+import { bodyGrid, bodyPixels, buildRig, INNER_LIPS, mouthGap, poseBody, mouthUv, OneEuro, neutralOf, poseRig, roomAround, toPixels, turnAmount } from "./mesh.js";
 
 const BASE = "/mediapipe";
 const FILES = {
@@ -124,10 +124,10 @@ function read(source, withBody = true) {
 // Drawing: the still through the rig's triangles, on the graphics card.
 // ---------------------------------------------------------------------------
 
-const gl = el.canvas.getContext("webgl", { preserveDrawingBuffer: true, premultipliedAlpha: false, alpha: false, antialias: true });
+const gl = el.canvas.getContext("webgl", { depth: true, preserveDrawingBuffer: true, premultipliedAlpha: false, alpha: false, antialias: true });
 const VS = `
-attribute vec2 aPos; attribute vec2 aUv; uniform vec2 uSize; varying vec2 vUv;
-void main() { vUv = aUv; gl_Position = vec4(aPos.x / uSize.x * 2.0 - 1.0, 1.0 - aPos.y / uSize.y * 2.0, 0.0, 1.0); }`;
+attribute vec2 aPos; attribute vec2 aUv; attribute float aDepth; uniform vec2 uSize; varying vec2 vUv;
+void main() { vUv = aUv; gl_Position = vec4(aPos.x / uSize.x * 2.0 - 1.0, 1.0 - aPos.y / uSize.y * 2.0, clamp(aDepth / (2.0 * uSize.x), -0.99, 0.99), 1.0); }`;
 const FS_TEX = `
 precision mediump float; uniform sampler2D uTex; varying vec2 vUv;
 void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }`;
@@ -171,6 +171,7 @@ function program(fs) {
   }
   gl.bindAttribLocation(p, 0, "aPos");
   gl.bindAttribLocation(p, 1, "aUv");
+  gl.bindAttribLocation(p, 2, "aDepth");
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   return p;
@@ -180,6 +181,7 @@ const draw = gl ? {
   tex: program(FS_TEX),
   dark: program(FS_DARK),
   pos: gl.createBuffer(),
+  depth: gl.createBuffer(),
   uv: gl.createBuffer(),
   uvMouth: gl.createBuffer(),
   faceIdx: gl.createBuffer(),
@@ -215,6 +217,9 @@ function setRig(rig, image) {
   gl.bufferData(gl.ARRAY_BUFFER, flat(rig.ref), gl.DYNAMIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, draw.uv);
   gl.bufferData(gl.ARRAY_BUFFER, flat(rig.uv), gl.STATIC_DRAW);
+  state.depth = new Float32Array(rig.ref.length);
+  gl.bindBuffer(gl.ARRAY_BUFFER, draw.depth);
+  gl.bufferData(gl.ARRAY_BUFFER, state.depth, gl.DYNAMIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, draw.uvMouth);
   gl.bufferData(gl.ARRAY_BUFFER, flat(rig.uv), gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.faceIdx);
@@ -229,6 +234,7 @@ function setRig(rig, image) {
   gl.bufferData(gl.ARRAY_BUFFER, weight, gl.STATIC_DRAW);
   draw.faceCount = rig.faceTris.length * 3;
   draw.innerCount = rig.outerStart * 3;
+  draw.innerFace = rig.innerFace * 3;
   // The body backdrop: a grid over the whole still, moved by the body points.
   const grid = bodyGrid(rig.w, rig.h);
   state.grid = grid;
@@ -249,17 +255,25 @@ function setMouth(uv, image) {
   gl.bufferData(gl.ARRAY_BUFFER, flat(uv), gl.STATIC_DRAW);
 }
 
-function render(rig, targets, withTeeth, gridTargets) {
+function render(rig, targets, withTeeth, gridTargets, depth) {
   gl.viewport(0, 0, rig.w, rig.h);
   gl.clearColor(0.035, 0.035, 0.043, 1);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  if (gridTargets) {
-    // The body first: the whole still through the grid the body points moved.
+  gl.clearDepth(1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.disableVertexAttribArray(2);
+  gl.vertexAttrib1f(2, 0);
+  const useTex = () => {
     gl.useProgram(draw.tex);
     gl.uniform2f(gl.getUniformLocation(draw.tex, "uSize"), rig.w, rig.h);
     gl.uniform1i(gl.getUniformLocation(draw.tex, "uTex"), 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, draw.faceTex);
+  };
+  if (gridTargets) {
+    // The body first: the whole still through the grid the body points moved.
+    useTex();
     gl.bindBuffer(gl.ARRAY_BUFFER, draw.gridPos);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, gridTargets);
     gl.enableVertexAttribArray(0);
@@ -275,21 +289,18 @@ function render(rig, targets, withTeeth, gridTargets) {
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-  // The face, the rings and the edge: the still, drawn through the live shape.
-  gl.useProgram(draw.tex);
-  gl.uniform2f(gl.getUniformLocation(draw.tex, "uSize"), rig.w, rig.h);
-  gl.uniform1i(gl.getUniformLocation(draw.tex, "uTex"), 0);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, draw.faceTex);
+  // Around the face (the rings, and the edge when the body is still): the
+  // still, drawn through the live shape, behind the face.
+  useTex();
   gl.bindBuffer(gl.ARRAY_BUFFER, draw.uv);
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.faceIdx);
-  // With the body moving, the face and its rings sit on the body; without it,
-  // the face's own triangles reach the picture's edge.
-  gl.drawElements(gl.TRIANGLES, gridTargets ? draw.innerCount : draw.faceCount, gl.UNSIGNED_SHORT, 0);
+  const aroundEnd = gridTargets ? draw.innerCount : draw.faceCount;
+  gl.drawElements(gl.TRIANGLES, aroundEnd - draw.innerFace, gl.UNSIGNED_SHORT, draw.innerFace * 2);
 
-  // The inside of the mouth: his own teeth from the open-mouth still, or dark.
+  // The inside of the mouth: his own teeth from the open-mouth still, or drawn.
+  // It sits behind the face, so a turned head's nose and cheek cover it.
   const p = withTeeth ? draw.tex : draw.dark;
   gl.useProgram(p);
   gl.uniform2f(gl.getUniformLocation(p, "uSize"), rig.w, rig.h);
@@ -307,12 +318,33 @@ function render(rig, targets, withTeeth, gridTargets) {
   }
   if (withTeeth) {
     gl.uniform1i(gl.getUniformLocation(p, "uTex"), 0);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, draw.mouthTex);
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, withTeeth ? draw.uvMouth : draw.upperLip);
   gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.mouthIdx);
   gl.drawElements(gl.TRIANGLES, draw.mouthCount, gl.UNSIGNED_SHORT, 0);
+
+  // The face itself last, nearest first wins: when the head turns, the nose
+  // hides the far cheek instead of the cheek folding over it.
+  useTex();
+  gl.bindBuffer(gl.ARRAY_BUFFER, draw.uv);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+  if (depth) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, draw.depth);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, depth);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+  }
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LESS);
+  gl.depthMask(true);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, draw.faceIdx);
+  gl.drawElements(gl.TRIANGLES, draw.innerFace, gl.UNSIGNED_SHORT, 0);
+  gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.disableVertexAttribArray(2);
 }
 
 // ---------------------------------------------------------------------------
@@ -332,7 +364,7 @@ const state = {
   mic: null,
   monitor: null,
   portrait: null, // the portrait's file name, when the avatar's face is a portrait
-  neutral: null, // his own live face at rest (shapeOf), so the still moves by what his face does beyond it
+  neutral: null, // his own live face at rest (neutralOf), so the still moves by what his face does beyond it
   squareNext: false, // square up on the next good frame
   bodyStill: null, // bodyPixels of the still's body
   bodyRest: null, // bodyPixels of his live body when he squared up
@@ -451,7 +483,7 @@ function useFaceStill(canvas, landmarks, body = null) {
   state.targets = Float32Array.from(rig.ref.flat());
   state.smoother.reset();
   // A camera still is his own face at rest; a portrait waits to be squared up to his live face.
-  state.neutral = shapeOf(landmarks, canvas.width, canvas.height);
+  state.neutral = neutralOf(landmarks, canvas.width, canvas.height);
   state.squareNext = false;
   el.square.disabled = false;
   setRig(rig, canvas);
@@ -619,7 +651,7 @@ function loop() {
         // Square up on a frame where he looks at the camera with his mouth closed.
         const px = toPixels(faces[0], vw, vh);
         if (Math.abs(turnAmount(px)) < STRAIGHT_ON && mouthGap(px) < CLOSED) {
-          state.neutral = shapeOf(faces[0], vw, vh);
+          state.neutral = neutralOf(faces[0], vw, vh);
           state.bodyRest = bodies[0] ? bodyPixels(bodies[0], vw, vh) : null;
           state.bodySmoother.reset();
           state.squareNext = false;
@@ -628,7 +660,7 @@ function loop() {
         }
       }
       if (state.neutral) {
-        const raw = poseRig(state.rig, faces[0], vw, vh, state.targets, state.neutral);
+        const raw = poseRig(state.rig, faces[0], vw, vh, state.targets, state.neutral, state.depth);
         const steady = state.smoother.filter(raw, performance.now());
         let body = null;
         if (state.bodyStill && state.bodyRest && bodies[0]) {
@@ -640,7 +672,7 @@ function loop() {
           }
         }
         el.bodyState.textContent = !reader.pose ? "no reader" : !state.bodyStill ? "not in the still" : body ? "moving" : "still";
-        render(state.rig, steady, !!state.mouthStill, body);
+        render(state.rig, steady, !!state.mouthStill, body, state.depth);
       }
     }
     state.frames++;

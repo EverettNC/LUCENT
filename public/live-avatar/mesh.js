@@ -181,6 +181,9 @@ export function buildRig(landmarks, w, h) {
     faceTris.push(...eyeTris[0], ...eyeTris[1]);
   }
 
+  // Up to here every triangle is the face itself; the rest is around it.
+  const innerFace = faceTris.length;
+
   // Two rings outside the outline, then the picture's edge, each with one
   // point per outline point, joined strip by strip. Each ring point remembers
   // which outline point it grew from, so it can carry part of its movement.
@@ -243,6 +246,7 @@ export function buildRig(landmarks, w, h) {
     h,
     nFace,
     ref: pts, // where every point sits in the still, in pixels
+    ref3: toPoints3(landmarks, w, h), // the face's own points with depth, for turning it
     uv: pts.map(([x, y]) => [x / w, y / h]),
     center,
     size: faceSize(face),
@@ -255,6 +259,7 @@ export function buildRig(landmarks, w, h) {
     faceTris,
     mouthTris,
     outerStart,
+    innerFace,
     farRing: ring.filter((r) => r.follow === RINGS[RINGS.length - 1].follow).map((r) => r.index),
   };
 }
@@ -323,93 +328,239 @@ export function shapeOf(landmarks, fw, fh) {
 /** How far the head may move the picture, in face sizes, and how much it may grow or shrink. */
 export const MOVE_LIMIT = 0.5;
 export const SCALE_LIMITS = [0.8, 1.25];
+/**
+ * How far the portrait turns with his head, in radians (about 40 degrees).
+ * One photo shows one side of a face; past this the hidden side would have to
+ * be made up, so the portrait holds at the limit while he turns further.
+ */
+export const TURN_LIMIT = 0.7;
+
+/**
+ * Points that keep their place on the skull whatever the face does: forehead,
+ * the bridge and length of the nose, the eye corners, cheekbones and temples.
+ * The head's turn is read from these alone, so talking, smiling or raising the
+ * brows never reads as the head moving. The outline is left out because the
+ * reader slides it around the cheek as the head turns.
+ */
+export const RIGID = [10, 151, 9, 8, 168, 6, 197, 195, 5, 4, 1, 33, 133, 263, 362, 116, 345, 123, 352, 54, 284, 21, 251, 103, 332, 67, 297, 109, 338];
+
+/**
+ * Landmarks to points in pixels, with depth. The reader gives depth on the
+ * same scale as the frame's width (smaller is nearer the camera).
+ */
+export function toPoints3(landmarks, w, h) {
+  return landmarks.map((p) => [p[0] * w, p[1] * h, (p[2] || 0) * w]);
+}
+
+/** Eigenvector of the largest eigenvalue of a symmetric 4 by 4 matrix (Jacobi). */
+function topEigen4(m) {
+  const a = m.map((r) => r.slice());
+  const v = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    let off = 0;
+    for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) off += a[p][q] * a[p][q];
+    if (off < 1e-22) break;
+    for (let p = 0; p < 4; p++) {
+      for (let q = p + 1; q < 4; q++) {
+        if (Math.abs(a[p][q]) < 1e-300) continue;
+        const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+        const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+        const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let k = 0; k < 4; k++) {
+          const akp = a[k][p], akq = a[k][q];
+          a[k][p] = c * akp - s * akq;
+          a[k][q] = s * akp + c * akq;
+        }
+        for (let k = 0; k < 4; k++) {
+          const apk = a[p][k], aqk = a[q][k];
+          a[p][k] = c * apk - s * aqk;
+          a[q][k] = s * apk + c * aqk;
+        }
+        for (let k = 0; k < 4; k++) {
+          const vkp = v[k][p], vkq = v[k][q];
+          v[k][p] = c * vkp - s * vkq;
+          v[k][q] = s * vkp + c * vkq;
+        }
+      }
+    }
+  }
+  let best = 0;
+  for (let i = 1; i < 4; i++) if (a[i][i] > a[best][best]) best = i;
+  return [v[0][best], v[1][best], v[2][best], v[3][best]];
+}
+
+/** A rotation matrix (rows) from a unit quaternion [w, x, y, z]. */
+function quatToMatrix([w, x, y, z]) {
+  return [
+    [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+    [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+    [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+  ];
+}
+
+/**
+ * The turn, size and shift that best carry points a onto points b (Horn's
+ * closed form, 1987): b is about s * R * (a - ca) + cb. Returns the rotation
+ * as a matrix and as a quaternion, the scale, and both centres.
+ */
+export function bestFit(a, b) {
+  const n = a.length;
+  const ca = [0, 0, 0], cb = [0, 0, 0];
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
+    ca[k] += a[i][k] / n;
+    cb[k] += b[i][k] / n;
+  }
+  let sxx = 0, sxy = 0, sxz = 0, syx = 0, syy = 0, syz = 0, szx = 0, szy = 0, szz = 0, ra = 0, rb = 0;
+  for (let i = 0; i < n; i++) {
+    const ax = a[i][0] - ca[0], ay = a[i][1] - ca[1], az = a[i][2] - ca[2];
+    const bx = b[i][0] - cb[0], by = b[i][1] - cb[1], bz = b[i][2] - cb[2];
+    sxx += ax * bx; sxy += ax * by; sxz += ax * bz;
+    syx += ay * bx; syy += ay * by; syz += ay * bz;
+    szx += az * bx; szy += az * by; szz += az * bz;
+    ra += ax * ax + ay * ay + az * az;
+    rb += bx * bx + by * by + bz * bz;
+  }
+  const q = topEigen4([
+    [sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
+    [syz - szy, sxx - syy - szz, sxy + syx, szx + sxz],
+    [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
+    [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
+  ]);
+  if (q[0] < 0) for (let k = 0; k < 4; k++) q[k] = -q[k];
+  return { R: quatToMatrix(q), q, s: Math.sqrt(rb / (ra || 1)), ca, cb, rms: Math.sqrt(ra / n) };
+}
+
+const mul = (R, v) => [R[0][0] * v[0] + R[0][1] * v[1] + R[0][2] * v[2], R[1][0] * v[0] + R[1][1] * v[1] + R[1][2] * v[2], R[2][0] * v[0] + R[2][1] * v[1] + R[2][2] * v[2]];
+const mulT = (R, v) => [R[0][0] * v[0] + R[1][0] * v[1] + R[2][0] * v[2], R[0][1] * v[0] + R[1][1] * v[1] + R[2][1] * v[2], R[0][2] * v[0] + R[1][2] * v[1] + R[2][2] * v[2]];
+
+/** A turn held to at most `limit` radians, about the same axis. */
+function limitTurn(q, limit) {
+  const angle = 2 * Math.acos(Math.min(1, q[0]));
+  if (angle <= limit) return q;
+  const s = Math.sin(angle / 2) || 1;
+  const h = limit / 2;
+  return [Math.cos(h), (q[1] / s) * Math.sin(h), (q[2] / s) * Math.sin(h), (q[3] / s) * Math.sin(h)];
+}
+
+/** The rigid points of a 3D face, in order of RIGID. */
+const rigidOf = (p3) => RIGID.map((i) => p3[i]);
+
+/**
+ * His face at rest, read once when he squares up: every point in 3D pixels of
+ * the live frame. The portrait then moves by how his head turns from here and
+ * by what his face does beyond it.
+ */
+export function neutralOf(landmarks, fw, fh) {
+  return { p3: toPoints3(landmarks, fw, fh), ...shapeOf(landmarks, fw, fh) };
+}
 
 /**
  * Where every point of the rig goes for one live reading.
  *
- * With `neutral` (his own live face at rest, read once when he squares up),
- * the still keeps its own face and moves by what his face does beyond that
- * rest: every expression, and the head's tilt, its movement across the frame
- * and toward or away from the camera, so a portrait taken with another camera,
- * angle or lens sits square and moves with him. Without it, the live face is
- * compared with the still's own face, which is right when the still was taken
- * from the same camera a moment ago.
+ * His head's turn is read in 3D from the points that keep their place on the
+ * skull, and the portrait's own face is turned the same way, so turning his
+ * head turns the portrait's head (the near cheek widens, the far one narrows
+ * behind the nose) without taking on the shape of his face. What his face
+ * does beyond that turn (mouth, eyes, brows, jaw) is read in his head's own
+ * frame and carried onto the portrait at the portrait's size and angle.
+ *
+ * With `neutral` (neutralOf his face at rest) the head's movement across the
+ * frame and toward or away from the camera moves the portrait too. Without
+ * it the live face is compared with the still's own face and stays in place,
+ * which is right when the still was taken from the same camera a moment ago.
  * @param {object} rig from buildRig
  * @param {Array<[number, number, number]>} live normalized landmarks from the reader
  * @param {number} fw live frame width
  * @param {number} fh live frame height
  * @param {Float32Array} [out] reused buffer, 2 numbers per rig point
- * @param {object} [neutral] shapeOf his resting face in the same live frame
+ * @param {object} [neutral] neutralOf his resting face in the same live frame
+ * @param {Float32Array} [depthOut] reused buffer, 1 number per rig point: each
+ *   face point's depth in pixels after the turn (smaller is nearer), so the
+ *   nose can hide the far cheek
  */
-export function poseRig(rig, live, fw, fh, out, neutral) {
+export function poseRig(rig, live, fw, fh, out, neutral, depthOut) {
   const n = rig.ref.length;
   const target = out && out.length === n * 2 ? out : new Float32Array(n * 2);
-  const L = shapeOf(live, fw, fh);
-  const N = neutral || rig.shape;
-  const [cx, cy] = rig.center;
-  // The head's own movement since rest: tilt, size and place.
-  const tilt = L.angle - N.angle;
+  const depth = depthOut && depthOut.length === n ? depthOut : null;
+  const L = toPoints3(live, fw, fh);
+  const N = neutral ? neutral.p3 : rig.ref3;
+  const P = rig.ref3;
+  const count = Math.min(rig.nFace, L.length, N.length);
+
+  // His head's turn and size from rest (neutral to live), and the portrait's
+  // own angle against his resting face (so his expressions land the right way up).
+  const head = bestFit(rigidOf(N), rigidOf(L));
+  const q = limitTurn(head.q, TURN_LIMIT);
+  const R = quatToMatrix(q);
+  const toPortrait = bestFit(rigidOf(N), rigidOf(P));
+  const k = toPortrait.s; // his face's size to the portrait's
+  const Pc = toPortrait.cb;
   let grow = 1, tx = 0, ty = 0;
   if (neutral) {
-    grow = Math.min(SCALE_LIMITS[1], Math.max(SCALE_LIMITS[0], L.size / N.size));
-    const k = rig.size / N.size;
-    tx = (L.center[0] - N.center[0]) * k;
-    ty = (L.center[1] - N.center[1]) * k;
+    grow = Math.min(SCALE_LIMITS[1], Math.max(SCALE_LIMITS[0], head.s));
+    tx = (head.cb[0] - head.ca[0]) * k;
+    ty = (head.cb[1] - head.ca[1]) * k;
     const far = Math.hypot(tx, ty) / (MOVE_LIMIT * rig.size);
     if (far > 1) {
       tx /= far;
       ty /= far;
     }
   }
-  const ct = Math.cos(tilt), st = Math.sin(tilt);
-  const ca = Math.cos(rig.angle), sa = Math.sin(rig.angle);
-  const move = (x, y, share, slide) => {
-    const a = tilt * share, g = 1 + (grow - 1) * share;
-    const c = Math.cos(a), s = Math.sin(a);
-    return [cx + tx * slide + g * ((x - cx) * c - (y - cy) * s), cy + ty * slide + g * ((x - cx) * s + (y - cy) * c)];
+  // What his face does beyond the turn, in his resting face's frame.
+  const local = (i) => {
+    const d = mulT(head.R, [(L[i][0] - head.cb[0]) / head.s, (L[i][1] - head.cb[1]) / head.s, (L[i][2] - head.cb[2]) / head.s]);
+    return [d[0] + head.ca[0] - N[i][0], d[1] + head.ca[1] - N[i][1], d[2] + head.ca[2] - N[i][2]];
   };
-  const count = Math.min(rig.nFace, L.pts.length, N.pts.length);
-  const upper = UPPER_SET;
-  const anchorEy = count > UNDER_NOSE ? (L.pts[UNDER_NOSE][1] - N.pts[UNDER_NOSE][1]) * rig.size : 0;
+  const anchor = count > UNDER_NOSE ? local(UNDER_NOSE)[1] : 0;
   for (let i = 0; i < count; i++) {
-    // What his face does beyond rest, in the still's size and the still's own tilt.
-    const ex = (L.pts[i][0] - N.pts[i][0]) * rig.size;
-    let ey = (L.pts[i][1] - N.pts[i][1]) * rig.size;
-    if (upper.has(i)) {
+    const e = local(i);
+    if (UPPER_SET.has(i)) {
       // Measured from under the nose, so the lip keeps moving with the face.
-      const rel = ey - anchorEy;
-      if (rel < 0) ey = anchorEy + rel * UPPER_LIP_RISE;
+      const rel = e[1] - anchor;
+      if (rel < 0) e[1] = anchor + rel * UPPER_LIP_RISE;
     }
-    const x = rig.ref[i][0] - cx + ex * ca - ey * sa;
-    const y = rig.ref[i][1] - cy + ex * sa + ey * ca;
-    target[2 * i] = cx + tx + grow * (x * ct - y * st);
-    target[2 * i + 1] = cy + ty + grow * (x * st + y * ct);
+    const ep = mul(toPortrait.R, e);
+    const v = [P[i][0] - Pc[0] + k * ep[0], P[i][1] - Pc[1] + k * ep[1], P[i][2] - Pc[2] + k * ep[2]];
+    const r = mul(R, v);
+    target[2 * i] = Pc[0] + tx + grow * r[0];
+    target[2 * i + 1] = Pc[1] + ty + grow * r[1];
+    if (depth) depth[i] = grow * r[2];
   }
   // A still read with iris points and a live reading without them: each iris
   // moves with its own eye opening, by the opening's average movement.
   if (count < rig.nFace) {
     for (const { iris, loop } of rig.irises) {
-      let dx = 0, dy = 0;
+      let dx = 0, dy = 0, dz = 0;
       for (const i of loop) {
         dx += target[2 * i] - rig.ref[i][0];
         dy += target[2 * i + 1] - rig.ref[i][1];
+        if (depth) dz += depth[i];
       }
       dx /= loop.length;
       dy /= loop.length;
       for (let i = iris; i < iris + 5 && i < rig.nFace; i++) {
         target[2 * i] = rig.ref[i][0] + dx;
         target[2 * i + 1] = rig.ref[i][1] + dy;
+        if (depth) depth[i] = dz / loop.length;
       }
     }
     for (let i = count; i < rig.nFace; i++) {
       if (rig.irises.some(({ iris }) => i >= iris && i < iris + 5)) continue;
       target[2 * i] = rig.ref[i][0];
       target[2 * i + 1] = rig.ref[i][1];
+      if (depth) depth[i] = 0;
     }
   }
-  // The rings move with the head by their share of its tilt, size and place,
-  // and carry their share of whatever the outline does beyond that (jaw,
-  // cheeks, brow). The picture's edge never moves.
+  // The rings move with the head by their share of its tilt in the picture,
+  // its size and its place, and carry their share of whatever the outline does
+  // beyond that (the turn, jaw, cheeks, brow). The picture's edge never moves.
+  const tilt = Math.atan2(R[1][0], R[0][0]);
+  const [cx, cy] = Pc;
+  const move = (x, y, share, slide) => {
+    const a = tilt * share, g = 1 + (grow - 1) * share;
+    const c = Math.cos(a), s = Math.sin(a);
+    return [cx + tx * slide + g * ((x - cx) * c - (y - cy) * s), cy + ty * slide + g * ((x - cx) * s + (y - cy) * c)];
+  };
   for (const r of rig.ring) {
     const [rx, ry] = move(rig.ref[r.oval][0], rig.ref[r.oval][1], 1, 1);
     const ex = target[2 * r.oval] - rx;
