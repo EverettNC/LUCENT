@@ -166,7 +166,7 @@ export function localStamp(t: number): LocalStamp {
     time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
     weekday: WEEKDAYS[d.getDay()],
     minuteOfDay: d.getHours() * 60 + d.getMinutes(),
-    utcOffsetMin: -d.getTimezoneOffset(),
+    utcOffsetMin: -d.getTimezoneOffset() || 0, // never -0: in a UTC zone the record says 0
     timeZone,
   };
 }

@@ -3,6 +3,7 @@
 These files are Google's, used unchanged under the Apache License 2.0 (see LICENSE in this folder).
 
 - wasm/ — from the npm package @mediapipe/tasks-vision 1.1.0 (author mediapipe@google.com, license Apache-2.0).
+- vision_bundle.mjs — the same package's JavaScript module, unchanged, for pages that load the reader without a build step (public/live-avatar).
 - models/face_landmarker.task — https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
   Bundle: BlazeFace short-range face detector, Face Mesh V2 (478 landmarks), Blendshape V2 (52 scores).
 - models/hand_landmarker.task — https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task

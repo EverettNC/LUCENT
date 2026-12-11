@@ -7,6 +7,8 @@
 #
 #   WASM runtime  : copied from node_modules/@mediapipe/tasks-vision/wasm
 #                   (the npm package Google publishes, Apache-2.0)
+#   JS module     : vision_bundle.mjs from the same package, so a plain page
+#                   (public/live-avatar) can load the reader with no build step
 #   Models        : downloaded from Google's model bucket, version 1, float16
 #   LICENSE       : MediaPipe's Apache-2.0 text from google-ai-edge/mediapipe
 #
@@ -39,6 +41,7 @@ curl -fsSL "$LICENSE_URL" -o "$TMP/LICENSE"
 
 rm -rf "$DEST"
 mkdir -p "$DEST/wasm" "$DEST/models"
+cp "$PKG/vision_bundle.mjs" "$DEST/vision_bundle.mjs"
 # The classic (non-module) loader and its no-SIMD twin. FilesetResolver picks
 # one by testing the browser for WebAssembly SIMD.
 for f in vision_wasm_internal.js vision_wasm_internal.wasm vision_wasm_nosimd_internal.js vision_wasm_nosimd_internal.wasm; do
@@ -53,6 +56,7 @@ cat > "$DEST/NOTICE.md" <<EOF
 These files are Google's, used unchanged under the Apache License 2.0 (see LICENSE in this folder).
 
 - wasm/ — from the npm package @mediapipe/tasks-vision $VERSION (author mediapipe@google.com, license Apache-2.0).
+- vision_bundle.mjs — the same package's JavaScript module, unchanged, for pages that load the reader without a build step (public/live-avatar).
 - models/face_landmarker.task — $FACE_URL
   Bundle: BlazeFace short-range face detector, Face Mesh V2 (478 landmarks), Blendshape V2 (52 scores).
 - models/hand_landmarker.task — $HAND_URL
@@ -68,7 +72,7 @@ Lucent loads all of these from its own origin (/mediapipe/...). Nothing is fetch
 Re-create with: scripts/vendor-mediapipe.sh
 EOF
 
-( cd "$DEST" && shasum -a 256 wasm/* models/* LICENSE > SHA256SUMS )
+( cd "$DEST" && shasum -a 256 vision_bundle.mjs wasm/* models/* LICENSE > SHA256SUMS )
 echo "Vendored @mediapipe/tasks-vision $VERSION into $DEST"
 cat "$DEST/SHA256SUMS"
 du -sh "$DEST"

@@ -95,3 +95,6 @@ dist/
 
 # Mac
 .DS_Store
+
+# Everett's own portrait for the live avatar: a link on his Mac to his Pictures, never committed
+public/live-avatar/my-portrait

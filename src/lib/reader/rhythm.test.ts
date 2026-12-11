@@ -224,7 +224,7 @@ describe("local time stamp", () => {
     assert.equal(s.time, "06:05:09");
     assert.equal(s.weekday, "Sunday");
     assert.equal(s.minuteOfDay, 365);
-    assert.equal(s.utcOffsetMin, -new Date(t).getTimezoneOffset());
+    assert.equal(s.utcOffsetMin, -new Date(t).getTimezoneOffset() || 0);
     assert.equal(s.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 });
