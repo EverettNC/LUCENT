@@ -29,6 +29,8 @@ const STRAIGHT_ON = 0.18;
 // Mouth closed for the face still, open for the mouth still (gap over eye span).
 const CLOSED = 0.06;
 const OPEN = 0.12;
+// A portrait may be turned a little more than a camera still.
+const PORTRAIT_TURN = 0.35;
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -37,7 +39,10 @@ const el = {
   stage: $("stage"), cam: $("cam"), canvas: $("avatar"), camEmpty: $("camEmpty"), avEmpty: $("avEmpty"),
   delegate: $("delegate"), faceSeen: $("faceSeen"), fps: $("fps"), ms: $("ms"), mouthState: $("mouthState"), say: $("say"),
 };
-const say = (text) => { el.say.textContent = text; };
+const say = (text) => {
+  el.say.textContent = text;
+  if (!el.avEmpty.hidden) el.avEmpty.textContent = text;
+};
 
 // ---------------------------------------------------------------------------
 // The reader, from Lucent's own files.
@@ -227,6 +232,7 @@ const state = {
   recorder: null,
   mic: null,
   monitor: null,
+  portrait: null, // the portrait's file name, when the avatar's face is a portrait
 };
 
 /** A frame or picture, drawn at most STILL_MAX on its long side. */
@@ -245,7 +251,8 @@ function readStill(canvas, want) {
   if (faces.length !== 1) return { error: faces.length ? "More than one face is in the picture." : "No face was found in the picture." };
   const lm = faces[0];
   const px = toPixels(lm, canvas.width, canvas.height);
-  if (Math.abs(turnAmount(px)) > STRAIGHT_ON) return { error: "The head is turned. Look straight at the camera and take it again." };
+  const turnLimit = want === "portrait" ? PORTRAIT_TURN : STRAIGHT_ON;
+  if (Math.abs(turnAmount(px)) > turnLimit) return { error: "The head is turned. Look straight at the camera and take it again." };
   const gap = mouthGap(px);
   if (want === "closed" && gap > CLOSED) return { error: "The mouth is open. Close your mouth for the face still and take it again." };
   if (want === "open" && gap < OPEN) return { error: "The mouth is not open enough. Open wide enough to show your teeth and take it again." };
@@ -253,7 +260,75 @@ function readStill(canvas, want) {
     const tight = roomAround(lm, canvas.width, canvas.height);
     if (tight) return { error: tight };
   }
-  return { landmarks: lm };
+  return { landmarks: lm, gap };
+}
+
+/**
+ * A portrait cropped close to the head: give it room by carrying its own edge
+ * pixels outward, so the rings around the face have somewhere to sit. The
+ * face itself is untouched.
+ */
+function withRoom(canvas, landmarks) {
+  let c = canvas, lm = landmarks;
+  for (let i = 0; i < 3 && roomAround(lm, c.width, c.height); i++) {
+    const padX = Math.round(c.width * 0.3), padY = Math.round(c.height * 0.3);
+    const W = c.width + 2 * padX, H = c.height + 2 * padY;
+    const k = Math.min(1, STILL_MAX / Math.max(W, H));
+    const out = document.createElement("canvas");
+    out.width = Math.round(W * k);
+    out.height = Math.round(H * k);
+    const g = out.getContext("2d");
+    g.scale(k, k);
+    g.drawImage(c, padX, padY);
+    g.drawImage(c, 0, 0, 1, c.height, 0, padY, padX, c.height);
+    g.drawImage(c, c.width - 1, 0, 1, c.height, padX + c.width, padY, padX, c.height);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const top = Math.round(padY * k), bottom = Math.round((padY + c.height) * k);
+    g.drawImage(out, 0, top, out.width, 1, 0, 0, out.width, top);
+    g.drawImage(out, 0, bottom - 1, out.width, 1, 0, bottom, out.width, out.height - bottom);
+    lm = lm.map(([x, y, z]) => [(x * c.width + padX) / W, (y * c.height + padY) / H, z]);
+    c = out;
+  }
+  return { canvas: c, landmarks: lm };
+}
+
+/** Use a portrait as the avatar's face, whatever loaded it (the button or the drop folder). */
+async function usePortrait(blob, name) {
+  if (!reader) {
+    say("Loading Lucent's reader…");
+    reader = await openReader();
+    el.delegate.textContent = reader.delegate === "GPU" ? "graphics card" : "processor";
+  }
+  const bmp = await createImageBitmap(blob);
+  const still = stillFrom(bmp, bmp.width, bmp.height);
+  bmp.close();
+  const got = readStill(still, "portrait");
+  if (got.error) {
+    say(`That portrait will not do. ${got.error}`);
+    return false;
+  }
+  const roomy = withRoom(still, got.landmarks);
+  useFaceStill(roomy.canvas, roomy.landmarks);
+  state.portrait = name;
+  // A portrait with the mouth open already shows his teeth: use them inside the mouth.
+  if (got.gap > CLOSED) useMouthStill(roomy.canvas, roomy.landmarks);
+  say(state.stream
+    ? `Your portrait is the avatar now (${name}). Talk, and it moves with you.`
+    : `Your portrait is the avatar now (${name}). Press Start camera, then talk, and it moves with you.`);
+  return true;
+}
+
+/** The drop folder: a portrait saved as portrait.jpg, .jpeg or .png in "Live avatar portrait" in his Pictures. */
+async function portraitFromFolder() {
+  for (const name of ["portrait.jpg", "portrait.jpeg", "portrait.png", "portrait.JPG", "portrait.PNG"]) {
+    try {
+      const res = await fetch(`./my-portrait/${name}`, { cache: "no-store" });
+      if (res.ok && (res.headers.get("content-type") || "").startsWith("image/")) return { blob: await res.blob(), name };
+    } catch {
+      // no folder, or nothing in it
+    }
+  }
+  return null;
 }
 
 function useFaceStill(canvas, landmarks) {
@@ -285,6 +360,7 @@ el.takeFace.addEventListener("click", () => {
   const got = readStill(still, "closed");
   if (got.error) return say(got.error);
   useFaceStill(still, got.landmarks);
+  state.portrait = null;
   say("Face taken. Talk, and the avatar moves with you. For your own teeth inside the mouth, press Take my open mouth.");
 });
 
@@ -301,15 +377,8 @@ el.portrait.addEventListener("change", async () => {
   const file = el.portrait.files && el.portrait.files[0];
   el.portrait.value = "";
   if (!file) return;
-  if (!reader) return say("Start the camera first: the reader loads with it.");
   try {
-    const bmp = await createImageBitmap(file);
-    const still = stillFrom(bmp, bmp.width, bmp.height);
-    bmp.close();
-    const got = readStill(still, "closed");
-    if (got.error) return say(`That portrait will not do. ${got.error}`);
-    useFaceStill(still, got.landmarks);
-    say(`Portrait in use: ${file.name}. Talk, and it moves with you.`);
+    await usePortrait(file, file.name);
   } catch (err) {
     say(`That picture could not be opened: ${err.message || err}`);
   }
@@ -402,8 +471,13 @@ el.start.addEventListener("click", async () => {
     el.takeMouth.disabled = !state.rig;
     el.record.disabled = !state.rig;
     el.start.textContent = "Camera on";
+    if (!state.portrait) {
+      const dropped = await portraitFromFolder();
+      if (dropped) await usePortrait(dropped.blob, dropped.name);
+    }
     if (!state.rig) await restore();
-    if (!state.rig) say("Look straight at the camera, mouth closed, and press Take my face.");
+    if (!state.rig) say("Look straight at the camera, mouth closed, and press Take my face, or press Use a portrait.");
+    else if (state.portrait) say(`Your portrait is the avatar (${state.portrait}). Talk, and it moves with you.`);
     requestAnimationFrame(loop);
   } catch (err) {
     el.start.disabled = false;
